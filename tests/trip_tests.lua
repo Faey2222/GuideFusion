@@ -409,22 +409,23 @@ do
     end end
     assert(-SW.frame.meta.points[1][5] > rowsEnd)
 end
--- minimized: the title is left and the arrow is gone, also RestedXP's
+-- paused: the title is left, arrow and minimap are empty, also those of RestedXP
 do
     local F, A = SW.frame, GF.Arrow
     for _, view in ipairs({ "full", "compact", "ultra" }) do
-        S.Set("trackerView", view) local height = F:GetHeight() A.Update(true) assert(A.frame:IsShown())
+        S.Set("trackerView", view) local height = F:GetHeight() RunTimers() O.DrawMinimap() local lines = drawn(Minimap) assert(lines > 0) A.Update(true) assert(A.frame:IsShown())
         SW.SetSmall(true) A.Update(true)
         assert(F:IsShown() and F:GetHeight() < 40 and not A.frame:IsShown() and F.name:IsShown() and F.small:IsShown() and F.small.icon:IsShown(), view)
         for _, part in ipairs({ F.body, F.back, F.place, F.bar, F.share, F.meta, F.headRule, F.footRule, list.frame, GF.GuideTabs.frame }) do assert(not part:IsShown(), view) end
         assert(shownRows(SW.bars) == 0)
-        -- minimize, menu, window: from left to right, also while minimized
+        -- pause, menu, window: from left to right, also while paused
         assert(F.view:IsShown() and F.open:IsShown() and F.open.points[1][1] == "TOPRIGHT" and F.view.points[1][2] == F.open and F.small.points[1][2] == F.view and not GF.GuideTabs.menu:IsShown())
         S.Set("otherArrow", true) assert(RXPNS.arrowFrame:GetParent() ~= UIParent) S.Set("otherArrow", false)
-        F.pick:Click() A.Update(true)
+        O.DrawMinimap() assert(drawn(Minimap) == 0, "the minimap still shows the way")
+        F.pick:Click() A.Update(true) O.DrawMinimap() assert(drawn(Minimap) == lines, "the way does not come back")
         assert(not SW.isSmall and F:GetHeight() == height and A.frame:IsShown() and F.body:IsShown() and F.small:IsShown() == (view ~= "ultra"), view)
     end
-    -- a dungeon minimizes it by itself; opened there it stays open until the next one
+    -- a dungeon pauses it by itself; opened there it stays open until the next one
     MOCK_INSIDE = "party" SW.Read() assert(SW.isSmall) F.small:Click() assert(not SW.isSmall) SW.Read() assert(not SW.isSmall)
     MOCK_INSIDE = nil SW.Read() assert(not SW.isSmall) MOCK_INSIDE = "raid" SW.Read() assert(SW.isSmall)
     MOCK_INSIDE = "pvp" SW.Read() assert(not SW.isSmall) MOCK_INSIDE = "party" S.Set("trackerDungeon", false) assert(not SW.isSmall) S.Set("trackerDungeon", true) assert(SW.isSmall)

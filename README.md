@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.31.1, alpha.**
+**Status: prototype 0.31.2, alpha.**
 
 ## Install
 
@@ -34,7 +34,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 - **Step window**: what to do now, with ticks and progress, what runs alongside and what comes next.
   It takes the place of RestedXP's window, which works on unseen. Click a line to tick it off.
   Three views (list button or right click): full with all steps, compact with the next ones, ultra
-  compact with the task only. Minimized, only the title is left and the arrow is hidden; in dungeons that
+  compact with the task only. Paused, only the title is left, arrow and minimap show nothing; in dungeons that
   happens by itself unless you turn it off. Bars show the remaining flight time and waiting times.
 - **Ways on foot** (settings, route line): prefer roads or take the fastest way. Both keep out of towns of the other faction if QuestieDB is installed.
 - **Tabs**: tabs stand beside the step window (on top of it in the ultra compact view), the plus next to them opens another guide beside the running one, up to five. Only the active tab

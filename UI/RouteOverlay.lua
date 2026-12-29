@@ -260,7 +260,7 @@ function Overlay.DrawMinimap(elapsed)
     if not minimap then
         return
     end
-    local player = Settings.Get("minimapRoute") and #Trip.stops > 0 and Trip.PlayerPoint()
+    local player = Settings.Get("minimapRoute") and not ns.StepWindow.isSmall and #Trip.stops > 0 and Trip.PlayerPoint()
     if not player then
         clear(minimap)
         return

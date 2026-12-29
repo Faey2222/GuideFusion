@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.2-alpha
+
+- "Minimize" is now called "Pause" and also hides the route on the minimap. The world map still shows it.
+
 ## 0.31.1-alpha
 
 - Fixed: nobody in the group was recognised ("without GuideFusion"), because the characters of WoW Forever

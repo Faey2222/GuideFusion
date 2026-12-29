@@ -15,7 +15,7 @@ local Floating = ns.Floating
 ---@field bodyTop number     where it begins in the window
 ---@field scrollKey string|nil  guide and step it belongs to
 ---@field listHeight number  of the step list, smaller than set if the window gets too high
----@field isSmall boolean     only the title is left, and the arrow is gone
+---@field isSmall boolean     paused: only the title is left, arrow and minimap show nothing
 ---@field isOpenInside boolean|nil  the player wants to see it in this dungeon
 local StepWindow = { isSmall = false }
 ns.StepWindow = StepWindow
@@ -113,15 +113,12 @@ function StepWindow.Create()
     frame.facets:SetPoint("TOPLEFT", 1, -1)
     frame.facets:SetPoint("TOPRIGHT", -1, -1)
     frame.open = headerButton(frame, "sidebar", L.OPEN_WINDOW, function() ns.MainWindow:OpenStart() end)
-    frame.small = Theme.GlyphButton(frame, BUTTON, "box", function() StepWindow.SetSmall(not StepWindow.isSmall) end, function(tooltip)
-        tooltip:SetText(StepWindow.isSmall and L.RESTORE or L.MINIMIZE)
+    frame.small = Theme.GlyphButton(frame, BUTTON, "pause", function() StepWindow.SetSmall(not StepWindow.isSmall) end, function(tooltip)
+        tooltip:SetText(StepWindow.isSmall and L.RESUME_GUIDE or L.PAUSE_GUIDE)
         if not StepWindow.isSmall then
-            tooltip:AddLine(L.MINIMIZE_HINT)
+            tooltip:AddLine(L.PAUSE_GUIDE_HINT)
         end
     end, Theme.guide)
-    frame.small.minus = Theme.Texture(frame.small, "ARTWORK", nil, Theme.guide.text)
-    frame.small.minus:SetSize(10, 2)
-    frame.small.minus:SetPoint("CENTER")
     frame.open:SetPoint("TOPRIGHT", -PADDING + 6, -(TITLE_HEIGHT - BUTTON) / 2)
     frame.view = headerButton(frame, "more", L.MENU, function() StepWindow.ShowMenu() end)
     frame.view:SetPoint("RIGHT", frame.open, "LEFT", 0, 0)
@@ -149,7 +146,7 @@ function StepWindow.Create()
     frame.pick:SetScript("OnEnter", function()
         frame.pick.icon:SetVertexColor(unpack(Theme.guide.accent))
         ns.Tip:SetOwner(frame.pick, "ANCHOR_TOP")
-        ns.Tip:SetText(StepWindow.isSmall and L.RESTORE or L.SWITCH_GUIDE)
+        ns.Tip:SetText(StepWindow.isSmall and L.RESUME_GUIDE or L.SWITCH_GUIDE)
         ns.Tip:Show()
     end)
     frame.pick:SetScript("OnLeave", function()
@@ -249,7 +246,7 @@ function StepWindow.ShowMenu()
         { text = L.SERVICES, icon = "pin", submenu = ns.TargetMenu.Rows },
         { isRule = true },
         { text = L.VIEW, icon = "rows", submenu = viewRows },
-        { text = StepWindow.isSmall and L.RESTORE or L.MINIMIZE, icon = StepWindow.isSmall and "expand" or "collapse",
+        { text = StepWindow.isSmall and L.RESUME_GUIDE or L.PAUSE_GUIDE, icon = StepWindow.isSmall and "play" or "pause",
             onClick = function() StepWindow.SetSmall(not StepWindow.isSmall) end },
         { text = L.OPEN_WINDOW, icon = "sidebar", onClick = function() ns.MainWindow:OpenStart() end },
     })
@@ -437,12 +434,11 @@ function StepWindow.DrawHeader(state, isUltra)
     frame.underline:SetWidth(Theme.SetGuide(frame.name, frame.badge, state.name, room, Sources.GetActive() or nil) + PICK_ROOM)
     frame.badge:SetShown(frame.badge:IsShown() and not isUltra)
     local isSmall = StepWindow.isSmall
-    frame.small.icon:SetShown(isSmall)
-    frame.small.minus:SetShown(not isSmall)
+    frame.small.icon:SetTexture(Theme.Media(isSmall and "play" or "pause"))
     frame.facets:SetHeight(isSmall and TITLE_HEIGHT - 2 or HEADER + 30)
 end
 
---- Minimized: the title with its buttons, which stay where they are, whatever the view.
+--- Paused: the title with its buttons, which stay where they are, whatever the view.
 ---@param state GFGuideState
 function StepWindow.DrawSmall(state)
     local frame = StepWindow.frame
@@ -1171,7 +1167,7 @@ function StepWindow.TidyUp()
             (not Settings.Get("arrow") or Settings.Get("otherArrow")) and not StepWindow.isSmall,
             not Settings.Get("buttons") or Settings.Get("otherButtons"),
             not Settings.Get("worldRoute") or Settings.Get("otherPins"),
-            not Settings.Get("minimapRoute") or Settings.Get("otherPins"))
+            (not Settings.Get("minimapRoute") or Settings.Get("otherPins")) and not StepWindow.isSmall)
     end
 end
 Settings.OnChange(StepWindow.Refresh)
