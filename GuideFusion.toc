@@ -1,0 +1,108 @@
+## Interface: 16001
+## Title: GuideFusion
+## Notes: See the journey of your leveling guides: animated route map with zones, travel and dungeons.
+## Notes-deDE: Zeigt die Reise deiner Leveling-Guides: animierte Routenkarte mit Zonen, Reisewegen und Dungeons.
+## Version: 0.31.0-alpha
+## X-License: GPL-3.0-only
+## X-Website: https://github.com/Faey2222/GuideFusion
+## IconTexture: Interface\AddOns\GuideFusion\Media\emblem
+## Category: Quests
+## OptionalDeps: RXPGuides, QuestieDB, ForeverDungeonJournal
+## SavedVariables: GuideFusionDB
+## SavedVariablesPerCharacter: GuideFusionRoutes
+## AddonCompartmentFunc: GuideFusion_Toggle
+
+Core\Types.lua
+Core\Client.lua
+Core\World.lua
+Core\Locale.lua
+Core\Settings.lua
+Core\Journey.lua
+Core\Shape.lua
+Maps\Map0_1.lua
+Maps\Map0_2.lua
+Maps\Map0_3.lua
+Maps\Map0_4.lua
+Maps\Map0_5.lua
+Maps\Map1_1.lua
+Maps\Map1_2.lua
+Maps\Map1_3.lua
+Maps\Map1_4.lua
+Maps\Map1_5.lua
+Maps\Map1_6.lua
+Maps\Map2991_1.lua
+Data\MapOverlays.lua
+Data\Transports.lua
+Data\Roads.lua
+Data\FlightCourses.lua
+Data\FlightPoints.lua
+Core\Router.lua
+Core\Walks.lua
+Core\Sources.lua
+Core\DungeonIndex.lua
+Sources\Engine.lua
+Sources\RestedXP.lua
+Sources\RestedXPTools.lua
+Routes\Graph.lua
+Routes\Cipher.lua
+Routes\Vault.lua
+Routes\QuestData.lua
+Routes\Towns.lua
+Routes\Names.lua
+Routes\QuestPool.lua
+Routes\QuestItems.lua
+Routes\Composer.lua
+Routes\Planner.lua
+Sources\RestedXPRoutes.lua
+Routes\Routes.lua
+Sources\RestedXPShare.lua
+Routes\Lore.lua
+Routes\Recipe.lua
+Routes\Ideal.lua
+Core\Wire.lua
+Routes\Party.lua
+Core\Tabs.lua
+Sources\DungeonJournal.lua
+Routes\Sync.lua
+Routes\Wait.lua
+Routes\Progress.lua
+Routes\Advisor.lua
+Routes\Services.lua
+UI\Motion.lua
+UI\Theme.lua
+UI\Tip.lua
+UI\Geo.lua
+Core\Flights.lua
+Core\Travel.lua
+Core\Trip.lua
+UI\RoutePainter.lua
+UI\RouteOverlay.lua
+UI\Floating.lua
+UI\Arrow.lua
+UI\ScrollBar.lua
+UI\StepList.lua
+UI\GuideTabs.lua
+UI\StepWindow.lua
+UI\ActionBar.lua
+UI\GroupWindow.lua
+UI\Placement.lua
+UI\Notice.lua
+UI\Menu.lua
+UI\GuideMenu.lua
+UI\MinimapButton.lua
+UI\TargetMenu.lua
+UI\MapCanvas.lua
+UI\JourneyTree.lua
+UI\GuideList.lua
+UI\Loader.lua
+UI\LevelRange.lua
+UI\RoutePanel.lua
+UI\GuideDetail.lua
+UI\SettingsPage.lua
+UI\MainWindow.lua
+UI\WindowLists.lua
+UI\WindowRoute.lua
+UI\WindowItems.lua
+UI\ItemPopup.lua
+UI\OfferPopup.lua
+Core\Init.lua

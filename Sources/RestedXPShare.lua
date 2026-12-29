@@ -1,0 +1,202 @@
+local _, ns = ...
+
+local Access, Adapter, Routes = ns.RestedXP, ns.RouteAdapter, ns.Routes
+
+-- Third part of the RestedXP adapter: names guides and steps so that another player with the
+-- same guide finds them in their own copy. No text of a guide ever leaves this computer.
+
+local PRINT_BYTES = 5
+
+---@class GFPlaceInGuide
+---@field guide string     print of the guide, "" without one; "R" and an id for a guide of the group
+---@field chapter number
+---@field line number      number of the step inside its chapter
+---@field mark string      for steps the player added
+---@field step number      as shown
+---@field total number
+
+---@type table<string, string>
+local prints = {}
+
+--- Short sign for a guide. Two players only have the same one with the same guide in the same version.
+---@param ref GFGuideRef
+---@return string|nil  nil for routes made by GuideFusion
+function Adapter.Print(ref)
+    local rxp = Access.GetRXP()
+    local guide = rxp and Access.LiveGuide(rxp, ref)
+    if not guide or guide.gfroute then
+        return nil
+    end
+    local text = table.concat({ (tostring(guide.group):gsub("^[%*%+]", "")), tostring(guide.name), tostring(guide.version) }, "\n")
+    if not prints[text] then
+        prints[text] = (ns.Cipher.Sha256(text):sub(1, PRINT_BYTES):gsub(".", function(byte)
+            return ("%02x"):format(byte:byte())
+        end))
+    end
+    return prints[text]
+end
+
+--- Every guide the character could share, by its print.
+---@return table<string, GFGuideRef>
+function Adapter.Prints()
+    ---@type table<string, GFGuideRef>
+    local known = {}
+    for _, ref in ipairs(ns.Sources.GetGuides()) do
+        local print = Adapter.Print(ref)
+        if print then
+            known[print] = ref
+        end
+    end
+    return known
+end
+
+--- Tells an added step from all others.
+---@param step GFStep
+---@return string
+local function markOf(step)
+    if not step.own then
+        return ""
+    end
+    local parts = { step.own }
+    for _, list in ipairs({ step.accepts, step.completes, step.turnins }) do
+        parts[#parts + 1] = table.concat(list, "+")
+    end
+    return (table.concat(parts, "_"):gsub("[^%w%+_]", ""))
+end
+
+--- Where the player is in the running guide.
+---@return GFPlaceInGuide|nil
+function Adapter.Place()
+    local rxp = Access.GetRXP()
+    local guide = rxp and rxp.currentGuide
+    local ref, index = Access.source.GetActive()
+    local current = guide and guide.steps and index and guide.steps[index]
+    if not (ref and current) then
+        return nil
+    end
+    ---@type GFPlaceInGuide
+    local place = { guide = "", chapter = 1, line = 0, mark = "", step = index, total = #guide.steps }
+    local route = guide.gfroute and Routes.list[guide.gfroute]
+    if route then
+        if not route.share then
+            return place
+        end
+        local line = 0
+        for _, entry in ipairs(route.entries) do
+            local step = entry.step
+            line = step.chapter == guide.gfchapter and step.line or line
+            if step.uid == current.stepId then
+                place.guide, place.chapter = "R" .. route.share, step.chapter
+                place.line, place.mark = line, markOf(step)
+                break
+            end
+        end
+        return place
+    end
+    place.guide = Adapter.Print(ref) or ""
+    place.line = type(current.stepId) == "number" and current.stepId - (tonumber(guide.guideId) or 0) or 0
+    return place
+end
+
+---@class GFFoundPlace
+---@field ahead number       steps between the player and the place, below 0 behind
+---@field text string|nil    what the player's own guide says there
+---@field uid number|nil     of the step, in routes made by GuideFusion
+
+--- Finds the place of someone else in the running guide.
+---@param place GFPlaceInGuide
+---@return GFFoundPlace|nil  nil if that is another guide
+function Adapter.FindPlace(place)
+    local own = Adapter.Place()
+    if not own or own.guide == "" or own.guide ~= place.guide then
+        return nil
+    end
+    local guide = Access.GetRXP().currentGuide
+    ---@type number, number, table|nil, table<number, number>
+    local mine, theirs, found, uids = 0, 0, nil, {}
+    ---@param index number
+    ---@param chapter number
+    ---@param line number|nil
+    ---@param mark string
+    ---@param raw table
+    local function look(index, chapter, line, mark, raw)
+        local isSame = chapter == place.chapter and mark == place.mark and (mark ~= "" or line == place.line)
+        -- Someone of another class may have steps that do not exist here: then the last one before counts.
+        if isSame or theirs == 0 and index == 1 or not (found and found.isSame) and line and mark == ""
+            and (chapter < place.chapter or chapter == place.chapter and line <= place.line) then
+            theirs, found = index, { raw = raw, isSame = isSame }
+        end
+    end
+    if guide.gfroute then
+        local current = guide.steps[own.step].stepId
+        for i, entry in ipairs(Routes.list[guide.gfroute].entries) do
+            local step = entry.step
+            mine = step.uid == current and i or mine
+            look(i, step.chapter, step.line, markOf(step), step.raw)
+            uids[i] = step.uid
+        end
+    else
+        mine = own.step
+        for i, step in ipairs(guide.steps) do
+            look(i, 1, type(step.stepId) == "number" and step.stepId - (tonumber(guide.guideId) or 0) or nil, "", step)
+        end
+    end
+    return { ahead = theirs - mine, uid = uids[theirs], text = found and found.isSame and Adapter.StepText({ raw = found.raw }) or nil }
+end
+
+--- Number of a found step in the running chapter.
+---@param found GFFoundPlace
+---@return number|nil  nil if it lies in another chapter
+function Adapter.StepOf(found)
+    local own, guide = Adapter.Place(), Access.GetRXP().currentGuide
+    if not own then
+        return nil
+    elseif not guide.gfroute then
+        return own.step + found.ahead
+    end
+    for i, step in ipairs(guide.steps) do
+        if step.stepId == found.uid then
+            return i
+        end
+    end
+    return nil
+end
+
+local TASK_LETTERS = { accept = "a", complete = "c", turnin = "t" }
+
+--- Quests the current step is about.
+---@return GFSyncTask[]
+function Adapter.CurrentTasks()
+    local rxp = Access.GetRXP()
+    local guide = rxp and rxp.currentGuide
+    local _, index = Access.source.GetActive()
+    local step = guide and guide.steps and index and guide.steps[index]
+    ---@type GFSyncTask[], table<string, boolean>
+    local tasks, isListed = {}, {}
+    for _, element in ipairs(step and step.elements or {}) do
+        local kind, id = TASK_LETTERS[element.tag], element.questId
+        if kind and type(id) == "number" and not isListed[kind .. id] then
+            isListed[kind .. id] = true
+            tasks[#tasks + 1] = { kind = kind, id = id }
+        end
+    end
+    return tasks
+end
+
+--- Goes to the place of someone else, if the running guide is the same.
+---@param place GFPlaceInGuide
+---@return boolean
+function Adapter.GoTo(place)
+    local found, own = Adapter.FindPlace(place), Adapter.Place()
+    if not (found and own) then
+        return false
+    elseif found.ahead == 0 then
+        return true
+    end
+    local guide = Access.GetRXP().currentGuide
+    if guide.gfroute then
+        return (Adapter.Activate(Routes.list[guide.gfroute], found.uid))
+    end
+    Access.source.SetStep(own.step + found.ahead)
+    return true
+end

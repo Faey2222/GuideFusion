@@ -1,0 +1,155 @@
+-- Quest items in the bags: nothing that may still be needed is ever offered for deletion.
+local QI, Q, W = GF.QuestItems, GF.QuestData, GF.MainWindow
+local done, log, bags, cursor, deleted = {}, {}, { [0] = {}, [1] = {} }, nil, {}
+C_QuestLog = {}
+C_QuestLog.IsQuestFlaggedCompleted = function(id) return done[id] == true end
+C_QuestLog.IsOnQuest = function(id) return log[id] == true end
+C_Container = {
+    GetContainerNumSlots = function(bag) return bags[bag] and 16 or 0 end,
+    GetContainerItemInfo = function(bag, slot) local i = bags[bag][slot] return i and { itemID = i.id, stackCount = i.count, iconFileID = 134400, itemName = i.name, isLocked = i.isLocked } end,
+    GetContainerItemQuestInfo = function(bag, slot) return { isQuestItem = false } end,
+    PickupContainerItem = function(bag, slot) cursor = { bag, slot } end,
+}
+local CLASS = {}
+C_Item = { GetItemInfoInstant = function(id) return id, "", "", CLASS.slot or "", 1, CLASS[id] or 12 end, GetItemSpell = function() return nil end, GetItemInfo = function() return "loaded" end }
+function CursorHasItem() return cursor ~= nil end
+function GetCursorInfo() if cursor then return "item", bags[cursor[1]][cursor[2]].id end end
+function ClearCursor() cursor = nil end
+function DeleteCursorItem() deleted[#deleted + 1] = bags[cursor[1]][cursor[2]].id bags[cursor[1]][cursor[2]] = nil cursor = nil end
+
+local item = { id = 1, name = "x", places = {}, count = 1, isEquipment = false }
+local function judge(id, change) local copy = {} for k, v in pairs(item) do copy[k] = v end copy.id = id for k, v in pairs(change or {}) do copy[k] = v end return QI.Judge(copy, QI.State()) end
+assert(judge(2).verdict == "unclear", "judges without data")
+local clock, calls = PY_CLOCK(), 0
+local function called() calls = calls + 1 end
+QI.Prepare(called) QI.Prepare(called) RunTimers() assert(QI.IsReady() and calls == 2)
+print(("  item index %.2f s"):format((PY_CLOCK() - clock) / 1000))
+
+-- every item objective of every quest the character can do
+local counts, example, chain = {}, nil, nil
+for _, id in ipairs(Q.AllIds()) do
+    for _, objective in pairs((Q.Get("Quest", id, "objectives") or {})[3] or {}) do
+        local thing = objective[1]
+        if Q.IsForPlayer(id) and (Q.Get("Quest", id, "specialFlags") or 0) % 2 == 0 then
+            done, log = {}, {}
+            assert(judge(thing).verdict ~= "useless", "useless with nothing done: " .. thing)
+            log[id] = true assert(judge(thing).reason == "ITEM_LOG") log = {}
+            done[id] = true local report = judge(thing)
+            counts[report.reason] = (counts[report.reason] or 0) + 1
+            if report.verdict == "useless" then
+                assert(#report.quests > 0) for _, q in ipairs(report.quests) do assert(done[q]) end
+                example = example or thing
+                assert(judge(thing, { isEquipment = true }).verdict == "unclear")
+            elseif report.reason == "ITEM_CHAIN" then chain = chain or { thing, report.quests[1], id } end
+        end
+    end
+end
+for reason, n in pairs(counts) do print("  after the quest", reason, n) end
+assert(example and chain and counts.ITEM_DONE > 200)
+-- the chain is finished as well: now it may go, unless something else follows
+done = { [chain[3]] = true } assert(judge(chain[1], { isUsable = true }).verdict == "unclear")
+done, log = { [chain[3]] = true, [chain[2]] = true }, {} assert(judge(chain[1]).quests[1] ~= chain[2])
+assert(judge(99999999).reason == "ITEM_UNKNOWN")
+
+-- the page
+done, log = {}, {}
+for _, id in ipairs(Q.AllIds()) do done[id] = true end
+bags[0][1], bags[0][3] = { id = example, count = 3, name = "Left over" }, { id = 99999999, count = 1, name = "Odd thing" }
+bags[1][2], bags[1][3] = { id = example, count = 2, name = "Left over" }, { id = 2589, count = 20, name = "Linen Cloth" } CLASS[2589] = 7
+GuideFusion_Toggle() RunTimers() W.modeTabs.buttons.items:Click() RunTimers()
+assert(W.mode == "items" and W.area == "library" and #W.list.rows == 1 and W.list.rows[1].tail == "5" and #W.itemReports == 2)
+assert(W.startButton:IsShown() and W.startButton.label:GetText() == GF.L.ITEM_DELETE and not W.routeButton:IsShown() and not W.adaptButton:IsShown() and not W.levelFilter.frame:IsShown())
+assert(W.detail.empty:GetText():find("Left over"))
+assert(not W.search:IsShown(), "a search for guides among the items")
+W:ShowDungeons() RunTimers() assert(W.search:IsShown()) W:ShowItems() RunTimers() assert(not W.search:IsShown())
+-- a click only asks, the second one deletes a single stack
+local asked W.menu.Show = function(_, rows) asked = rows end
+W.startButton:Click() assert(asked and #deleted == 0 and asked[1].text:find("3x Left over"))
+asked[2].onClick() RunTimers() assert(#deleted == 1 and deleted[1] == example and W.list.rows[1].tail == "2")
+-- needed again in the meantime, in combat, something at the cursor: nothing happens
+W.startButton:Click() local quest = W:PickedItem().quests[1] log[quest] = true asked[2].onClick() RunTimers() assert(#deleted == 1 and W.list.rows[1].isHint and not W.startButton:IsShown())
+log = {} W:ShowItems() local fight = InCombatLockdown InCombatLockdown = function() return true end assert(not QI.Delete(example)) InCombatLockdown = fight
+cursor = { 0, 3 } assert(not QI.Delete(example) and cursor) cursor = nil
+bags[1][2].isLocked = true assert(not QI.Delete(example) and not cursor) bags[1][2].isLocked = nil
+assert(not QI.Delete(99999999) and #deleted == 1)
+W.side.rows[3].onClick() assert(#W.list.rows == 1 and W.list.rows[1].text == "Odd thing" and not W.startButton:IsShown())
+W.modeTabs.buttons.guides:Click() RunTimers() assert(W.mode == "guides" and not W:PickedItem() and W.search:IsShown())
+
+-- the popup: speaks up once with a sound, deletes one stack or keeps for good
+do
+    local P, S = GF.ItemPopup, GF.Settings
+    local now, clock = 1000, GetTime GetTime = function() return now end
+    local function sounds() local n = 0 for _, s in ipairs(SOUNDS_PLAYED) do if s == "leftover" then n = n + 1 end end return n end
+    local function shown() return P.frame ~= nil and P.frame:IsShown() end
+    -- a second item that is left over as well
+    local other
+    done, log = {}, {} for _, id in ipairs(Q.AllIds()) do done[id] = true end
+    for _, id in ipairs(Q.AllIds()) do
+        for _, o in pairs((Q.Get("Quest", id, "objectives") or {})[3] or {}) do
+            if not other and o[1] ~= example and judge(o[1]).verdict == "useless" then other = o[1] end
+        end
+    end
+    bags[0] = { [1] = { id = example, count = 3, name = "A left over" }, [2] = { id = 99999999, count = 1, name = "Odd thing" } }
+    bags[1] = { [1] = { id = example, count = 2, name = "A left over" }, [4] = { id = other, count = 1, name = "B left over" } }
+    deleted, cursor = {}, nil
+    local before = sounds()
+    local fight = InCombatLockdown InCombatLockdown = function() return true end P.Check() assert(not shown()) InCombatLockdown = fight
+    S.Set("itemPopup", false) RunTimers() P.Check() assert(not shown() and sounds() == before) S.Set("itemPopup", true) RunTimers()
+    P.Check() assert(shown() and sounds() == before + 1 and P.frame.name:GetText() == "3x A left over" and P.frame.more:GetText():find("1"))
+    P.Check() assert(sounds() == before + 1, "sounds twice")
+    P.frame.delete:Click() P.frame.keep:Click() assert(#deleted == 0 and P.report.item.id == example, "a click too early counts")
+    local gone, take = bags[0][1], DeleteCursorItem DeleteCursorItem = function() take() bags[0][1] = gone end -- the client is slow
+    now = now + 1 P.frame.delete:Click() P.frame.delete:Click()
+    assert(#deleted == 1 and shown() and P.frame.name:GetText() == "2x A left over", "waits for the client")
+    bags[0][1], DeleteCursorItem = nil, take RunTimers()
+    assert(#deleted == 1 and deleted[1] == example and P.frame.name:GetText() == "2x A left over", "one stack per click")
+    now = now + 2 P.frame.keep:Click()
+    assert(#deleted == 1 and GuideFusionRoutes.keptItems[example] and P.report.item.id == other and sounds() == before + 1)
+    -- needed again since the popup came up: stays, says so
+    now = now + 1 local quest = P.report.quests[1] log[quest] = true P.frame.delete:Click()
+    assert(#deleted == 1 and P.frame.reason:GetText() == GF.L.ITEM_DELETE_FAILED) RunTimers() assert(not shown()) log = {}
+    P.Check() assert(shown() and P.report.item.id == other and sounds() == before + 1)
+    P.Hide() now = now + 1 P.Check() now = now + 1 P.frame.delete:Click() assert(not shown(), "stays open after the last one") RunTimers()
+    assert(#deleted == 2 and deleted[2] == other and not shown(), "kept item is asked about again")
+    -- closed without an answer: quiet for all waiting items, then back with the sound
+    GuideFusionRoutes.keptItems = {} now = now + 4
+    bags[0][1], bags[1][4] = { id = example, count = 3, name = "A left over" }, { id = other, count = 1, name = "B left over" }
+    P.Check() assert(shown() and P.frame.more:GetText():find("1")) local heard = sounds()
+    P.frame.close:Click() assert(not shown() and #deleted == 2 and not next(GuideFusionRoutes.keptItems))
+    now = now + 299 RunTimers() P.Check() assert(not shown(), "back too early")
+    now = now + 301 P.Check() assert(shown() and sounds() == heard + 1, "not back after ten minutes")
+    -- the message without its sound
+    S.Set("soundItems", false) RunTimers() P.frame.close:Click() now = now + 600 P.Check() assert(shown() and sounds() == heard + 1, "sounds although turned off")
+    S.Set("soundItems", true) RunTimers()
+    -- removed by the player in the meantime: stays away, the other one still asks
+    P.frame.close:Click() bags[0][1], bags[1][1] = nil, nil now = now + 600 P.Check()
+    assert(shown() and P.report.item.id == other and P.frame.more:GetText() == "")
+    P.frame.close:Click() bags[1][4] = nil now = now + 600 P.Check() assert(not shown())
+    -- stays where the player put it, for other items and after a reload
+    bags[0][1] = { id = example, count = 1, name = "A left over" } P.Check() assert(shown())
+    local stop = P.frame.StopMovingOrSizing P.frame.StartMoving = function() end
+    P.frame.StopMovingOrSizing = function(f) f:ClearAllPoints() f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 333, 444) end
+    local function isThere() local point, _, relative, x, y = P.frame:GetPoint() return point == "TOPLEFT" and relative == "BOTTOMLEFT" and x == 333 and y == 444 end
+    P.frame.scripts.OnDragStart(P.frame) P.frame.scripts.OnDragStop(P.frame) assert(isThere())
+    P.Hide() bags[0][1], bags[1][4] = nil, { id = other, count = 1, name = "B left over" } P.Check() assert(P.report.item.id == other and isThere())
+    P.Hide() P.frame = nil P.Check() assert(shown() and isThere(), "place lost after a reload")
+    P.Hide() GuideFusionDB.floating.itemPopup = nil bags[1][4] = nil
+    -- not loaded by the client yet: never offered if a chain may go on
+    local info = C_Item.GetItemInfo C_Item.GetItemInfo = function() return nil end
+    for _, thing in ipairs(QI.InBags()) do assert(thing.isUsable) end C_Item.GetItemInfo = info
+    GetTime = clock
+end
+
+-- Names in the language of the game: guides are English, the game may not be.
+do
+    local real, N, DB = GetLocale, GF.Names, GetLibQuestieDB(1, "GuideFusion")
+    assert(N.Local("Haldarr Trickster") == nil and N.Translate("|cFFFF0000Mountain Boar|r") == "|cFFFF0000Mountain Boar|r", "changes an English game")
+    GetLocale = function() return "deDE" end DB.l10n.SetLocale("deDE")
+    local text = "Kill |cFFFF0000Mountain Boars|r near |cFF00FF00Nobody Knows This|r"
+    N.Translate(text) N.Local("Haldarr Trickster") local start = PY_CLOCK() RunTimers() local took = PY_CLOCK() - start
+    N.Local("Haldarr Trickster") N.Translate(text) RunTimers()
+    local one, boar = N.Local("Haldarr Trickster"), N.Local("Mountain Boar")
+    print(("  names found in %.2f s: %s, %s | %s"):format(took / 1000, tostring(one), tostring(boar), N.Translate(text)))
+    assert(one and boar and N.Translate(text):find(boar, 1, true) and N.Translate(text):find("|cFF00FF00Nobody Knows This|r", 1, true))
+    GetLocale = real DB.l10n.SetLocale("enUS")
+end

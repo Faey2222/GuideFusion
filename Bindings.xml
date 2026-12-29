@@ -1,0 +1,11 @@
+<Bindings>
+    <Binding name="GUIDEFUSION_TOGGLE" category="ADDONS" header="GUIDEFUSION">
+        GuideFusion_Toggle()
+    </Binding>
+    <Binding name="GUIDEFUSION_STEPS" category="ADDONS">
+        GuideFusion_ToggleSteps()
+    </Binding>
+    <Binding name="GUIDEFUSION_TARGETS" category="ADDONS">
+        GuideFusion_ShowTargets()
+    </Binding>
+</Bindings>

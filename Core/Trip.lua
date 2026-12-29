@@ -1,0 +1,538 @@
+local _, ns = ...
+
+local Journey, Walks, Router, Sources, Settings = ns.Journey, ns.Walks, ns.Router, ns.Sources, ns.Settings
+local Shape = ns.Shape
+
+-- The way that lies right ahead of the player in the running guide: from the character
+-- to the current goal and on to the next ones. Minimap, world map and arrow show it. A
+-- place the player picked takes the lead until it is reached.
+---@class GFTrip
+---@field legs GFTripLeg[]
+---@field stops GFTripStop[]     the goals, the current one first
+---@field target GFNode|nil      picked by the player
+---@field revision number  grows with every change
+local Trip = { legs = {}, stops = {}, revision = 0 }
+ns.Trip = Trip
+
+---@class GFTripLeg
+---@field points GFPathPoint[]
+---@field mode GFTravelMode
+---@field isCurrent boolean  the way to the current goal
+---@field isFromPlayer boolean|nil  starts at the character
+
+---@class GFTripStop
+---@field node GFNode
+---@field isCurrent boolean
+
+local LOOK_SECONDS = 0.2
+local SYNC_SECONDS = 0.3
+-- Farther from the path than this means the player goes another way.
+local STRAY_YARDS = 45
+local RETRY_SECONDS = 4
+-- Closer goals are always reached on foot. For others a flight or ship may be faster.
+local NEAR_YARDS = 1000
+-- Faster than any mount: the character stands on a ship.
+local SHIP_SPEED, SHIP_YARDS = 16, 60
+local ARRIVED_YARDS = 12
+-- Goals this close to each other count as one. Never look farther ahead than so many nodes.
+local SAME_PLACE_YARDS, MAX_AHEAD = 40, 60
+-- A flight this far from its course goes another way than expected.
+local OFF_COURSE_YARDS = 200
+-- The arrow aims at the way this far ahead, so it does not twitch at every bend.
+local AIM_YARDS = 25
+
+---@type GFJourney|nil
+local journey
+---@type string|nil
+local loadedKey
+---@type number|nil
+local goal
+-- The way to the current goal, and the part the character rides on at the moment.
+---@type GFTravelSegment[]|nil, number|nil
+local route, ride
+-- How far the character has got on the course it rides: courses may cross themselves.
+local rideIndex = 2
+---@type GFFlight|nil
+local followed
+---@type fun()|nil
+local cancelApproach, cancelLeg
+local lastSearch, token = 0, 0
+---@type GFPathPoint|nil, GFPathPoint|nil
+local searchedFrom, lastPlayer
+
+---@type GFNode|nil  on foot to where the guide wants to fly
+local detour
+
+---@return GFPathPoint|nil
+local function playerPoint()
+    local wx, wy, instance = ns.World.Library():GetPlayerWorldPosition()
+    wx, wy, instance = ns.Plain(wx), ns.Plain(wy), ns.Plain(instance)
+    if type(wx) ~= "number" or type(wy) ~= "number" or not instance then
+        return nil -- instances do not tell the position
+    end
+    return { wx = wx, wy = wy, instance = instance }
+end
+Trip.PlayerPoint = playerPoint
+
+---@return boolean
+local function isWanted()
+    return Settings.Get("minimapRoute") or Settings.Get("worldRoute") or Settings.Get("arrow")
+end
+
+--- Mere waypoints and several things to do at one place do not count as further goals.
+---@return number|nil  last node that is shown
+local function lastAhead()
+    if not (journey and goal) then
+        return nil
+    end
+    local left, last = Settings.Get("legsAhead"), goal
+    ---@type GFNode
+    local place = journey.nodes[goal]
+    for i = goal + 1, left > 0 and math.min(#journey.nodes, goal + MAX_AHEAD) or 0 do
+        local node = journey.nodes[i]
+        if node.kind ~= "path" then
+            local yards = Journey.Distance(place, node)
+            if not yards or yards > SAME_PLACE_YARDS then
+                if left == 0 then
+                    break
+                end
+                left, place = left - 1, node
+            end
+            last = i
+        end
+    end
+    return last
+end
+
+--- Where the player has to go now.
+---@return GFNode|nil
+function Trip.Goal()
+    return Trip.target or detour or journey and goal and journey.nodes[goal] or nil
+end
+
+--- What the player goes there for: waypoints on the way say nothing about it.
+---@return GFNode|nil
+function Trip.Purpose()
+    if Trip.target or detour or not (journey and goal) then
+        return Trip.target or detour
+    end
+    for i = goal, #journey.nodes do
+        local node = journey.nodes[i]
+        if node.kind ~= "path" or node.text then
+            return node
+        end
+    end
+    return journey.nodes[goal]
+end
+
+local function stopSearches()
+    token = token + 1
+    if cancelApproach then
+        cancelApproach()
+    end
+    if cancelLeg then
+        cancelLeg()
+    end
+    cancelApproach, cancelLeg = nil, nil
+end
+
+--- Nearest place on a path.
+---@param points GFPathPoint[]
+---@param player GFPathPoint
+---@param first number|nil  looks only from here on
+---@return number yards  distance to the path
+---@return number index  the path goes on with this point
+---@return GFPathPoint place
+local function nearestOn(points, player, first)
+    local best, bestIndex, bestPlace = math.huge, 2, points[1]
+    for i = first or 2, #points do
+        local a, b = points[i - 1], points[i]
+        local dx, dy = b.wx - a.wx, b.wy - a.wy
+        local length = dx * dx + dy * dy
+        local t = length > 0 and ((player.wx - a.wx) * dx + (player.wy - a.wy) * dy) / length or 0
+        t = math.max(0, math.min(1, t))
+        local x, y = a.wx + dx * t, a.wy + dy * t
+        local distance = math.sqrt((player.wx - x) ^ 2 + (player.wy - y) ^ 2)
+        if distance < best and a.instance == player.instance and b.instance == player.instance then
+            best, bestIndex, bestPlace = distance, i, { wx = x, wy = y, instance = a.instance }
+        end
+    end
+    return best, bestIndex, bestPlace
+end
+
+--- The rest of a segment, beginning at the character.
+---@param segment GFTravelSegment
+---@param player GFPathPoint
+---@param isRiding boolean
+---@return GFPathPoint[]
+local function restOf(segment, player, isRiding)
+    local yards, index, place = nearestOn(segment.points, player, isRiding and rideIndex or nil)
+    if isRiding and yards > OFF_COURSE_YARDS then
+        yards, index, place = nearestOn(segment.points, player)
+        if yards > OFF_COURSE_YARDS then
+            return { player, segment.points[#segment.points] }
+        end
+    end
+    rideIndex = isRiding and index or 2
+    local points = { player, place }
+    for i = index, #segment.points do
+        points[#points + 1] = segment.points[i]
+    end
+    return points
+end
+
+--- Rebuilds the list of legs from what is known by now.
+---@param player GFPathPoint|nil
+local function rebuild(player)
+    ---@type GFTripLeg[]
+    local legs = {}
+    ---@type GFTripStop[]
+    local stops = {}
+    local current = Trip.Goal()
+    if current then
+        for i = ride or 1, player and route and #route or 0 do
+            local segment = route[i]
+            local isFirst = i == ride or i == 1 and not ride and segment.mode == "walk"
+            local points = isFirst and restOf(segment, player --[[@as GFPathPoint]], i == ride) or segment.points
+            legs[#legs + 1] = { points = points, mode = segment.mode, isCurrent = true, isFromPlayer = isFirst }
+            if segment.board and i ~= ride then
+                stops[#stops + 1] = { node = segment.board, isCurrent = #stops == 0 }
+            end
+        end
+        stops[#stops + 1] = { node = current, isCurrent = #stops == 0 }
+    end
+    if journey and goal and not Trip.target and not detour then
+        for i = goal + 1, lastAhead() do
+            local from, to = journey.nodes[i - 1], journey.nodes[i]
+            if to.kind ~= "path" then
+                stops[#stops + 1] = { node = to, isCurrent = false }
+            end
+            if to.path then
+                legs[#legs + 1] = { points = to.path.points, mode = to.mode, isCurrent = false }
+            elseif to.mode ~= "walk" and from.wx and to.wx and from.instance == to.instance then
+                legs[#legs + 1] = { points = Shape.Bow(from, to), mode = to.mode, isCurrent = false }
+            end
+        end
+    end
+    Trip.legs, Trip.stops = legs, stops
+    Trip.revision = Trip.revision + 1
+end
+
+--- Finds the paths behind the current goal, one after the other.
+---@param index number
+local function findLeg(index)
+    if not (journey and goal) or index > lastAhead() then
+        cancelLeg = nil
+        return
+    end
+    local current = token
+    cancelLeg = Walks.FindLeg(journey.nodes[index - 1], journey.nodes[index], function(isNew)
+        if current == token then
+            if isNew then
+                rebuild(playerPoint())
+            end
+            findLeg(index + 1)
+        end
+    end)
+end
+
+---@param player GFPathPoint
+local function findApproach(player)
+    local target = Trip.Goal()
+    lastSearch, searchedFrom = GetTime(), player
+    if not target or not target.wx or target.mode == "hearth" or target.mode == "death" or ns.Plain(UnitOnTaxi("player")) then
+        return
+    end
+    local yards = Journey.Distance(player, target)
+    if yards and yards < ARRIVED_YARDS then
+        return
+    end
+    local current = token
+    if cancelApproach then
+        cancelApproach()
+    end
+    ---@param segments GFTravelSegment[]|nil
+    local function finish(segments)
+        if current == token then
+            cancelApproach = nil
+            route = segments
+            rebuild(playerPoint())
+        end
+    end
+    if yards and yards <= NEAR_YARDS and Router.HasMap(player.instance) then
+        cancelApproach = Router.Find(player, target, function(points)
+            local path = points and Journey.MakePath(player, target, points)
+            if path or current ~= token then
+                finish(path and { { mode = "walk", points = path.points } } or nil)
+            else
+                cancelApproach = ns.Travel.Find(player, target, finish)
+            end
+        end)
+        return
+    end
+    -- Planning itself takes a moment, and it may answer at once.
+    local isCancelled = false
+    ---@type fun()|nil
+    local cancel
+    cancelApproach = function()
+        isCancelled = true
+        if cancel then
+            cancel()
+        end
+    end
+    C_Timer.After(0, function()
+        if not isCancelled then
+            cancel = ns.Travel.Find(player, target, finish)
+        end
+    end)
+end
+
+---@type number|nil
+local knownAhead
+
+--- Forgets the ways found so far and looks for new ones.
+---@param isShown boolean
+local function restart(isShown)
+    stopSearches()
+    route, ride, searchedFrom, followed = nil, nil, nil, nil
+    rebuild(nil)
+    local player = isShown and playerPoint()
+    if player and Trip.Goal() then
+        findApproach(player)
+    end
+    if isShown and goal and not Trip.target and not detour then
+        findLeg(goal + 1)
+    end
+end
+
+--- Leads to a place the player picked, nil goes back to the guide.
+---@param target GFNode|nil
+function Trip.SetTarget(target)
+    Trip.target = target
+    restart(true)
+end
+
+--- The next place to walk to: where a flight or ship starts, or the goal itself.
+---@return GFNode|nil
+function Trip.Waypoint()
+    local goalNode = Trip.Goal()
+    for i = ride and ride + 1 or 1, goalNode and route and #route or 0 do
+        if route[i].board then
+            return route[i].board
+        end
+    end
+    return goalNode
+end
+
+--- What the character flies or sails with at the moment.
+---@return GFNode|nil
+function Trip.Riding()
+    return ride and route and route[ride] and route[ride].board or nil
+end
+
+--- Where the arrow points and how far it still is.
+---@param player GFPathPoint
+---@return GFPathPoint|nil aim
+---@return number|nil yards      along the way, straight if no way is known
+---@return boolean isStraight
+function Trip.Aim(player)
+    local current, leg = Trip.Waypoint(), Trip.legs[1]
+    if not current then
+        return nil, nil, true
+    end
+    if not (leg and leg.isFromPlayer) then
+        return current, Journey.Distance(player, current), true
+    end
+    ---@type GFPathPoint|nil
+    local aim
+    -- The leg was measured a moment ago. What the character has passed since then lies behind,
+    -- and an arrow that looks back at it would tremble.
+    local first, place = 2, leg.points[2]
+    if #leg.points > 2 then
+        local _, index, nearest = nearestOn(leg.points, player, 3)
+        first, place = index, nearest
+    end
+    local previous, yards = player, 0
+    for i = first - 1, #leg.points do
+        local point = i < first and place or leg.points[i]
+        local length = Journey.Distance(previous, point) or 0
+        if not aim and length > 0 and yards + length >= AIM_YARDS then
+            local share = (AIM_YARDS - yards) / length
+            aim = {
+                wx = previous.wx + (point.wx - previous.wx) * share,
+                wy = previous.wy + (point.wy - previous.wy) * share, instance = point.instance,
+            }
+        end
+        yards, previous = yards + length, point
+    end
+    return aim or previous, yards, false
+end
+
+local isSyncPending = false
+
+--- Whether the guide wants a flight the character does not have.
+---@return boolean hasChanged
+local function readDetour()
+    local place = ns.Flights.Detour()
+    if (place and place.name) == (detour and detour.title) then
+        return false
+    end
+    detour = place and {
+        wx = place.wx, wy = place.wy, instance = place.instance, mode = "walk", kind = "travel", title = place.name,
+        step = goal or 1, chapter = 1,
+    } or nil
+    return true
+end
+
+--- Reads which step the guide addon is at.
+local function sync()
+    isSyncPending = false
+    local ref, step = Sources.GetActive()
+    if not isWanted() or not ref or not step then
+        journey, loadedKey, goal, detour = nil, nil, nil, nil
+        restart(isWanted())
+        return
+    end
+    local key = ref.id .. "@" .. ref.revision .. Settings.Get("wayStyle")
+    if key ~= loadedKey then
+        local source = Sources.Get(ref.sourceId)
+        local chapter = source and source.ReadChapter(ref)
+        journey = chapter and Journey.Build({ chapter }, ns.Geo.MapName) or nil
+        loadedKey, goal = key, nil
+    end
+    local following = journey and Journey.NodeForStep(journey, 1, ns.Wait.Step() or step)
+    local ahead = Settings.Get("legsAhead")
+    if readDetour() or following ~= goal or not journey or ahead ~= knownAhead then
+        goal, knownAhead = following, ahead
+        restart(true)
+    end
+end
+
+--- Something changed in the guide addon. Several changes at once cause one update.
+function Trip.Refresh()
+    if not isSyncPending then
+        isSyncPending = true
+        C_Timer.After(SYNC_SECONDS, sync)
+    end
+end
+
+---@type number
+local lastLook = 0
+
+--- Finds out whether the character sits on a flight or stands on a ship of the route.
+---@param player GFPathPoint
+---@return number|nil  place in the route
+local function findRide(player)
+    local onTaxi = ns.Plain(UnitOnTaxi("player"))
+    local seconds = GetTime() - lastLook
+    local yards = lastPlayer and Journey.Distance(lastPlayer, player)
+    local isFast = yards and seconds > 0 and yards / seconds > SHIP_SPEED
+    for i, segment in ipairs(route or {}) do
+        if onTaxi and segment.mode == "fly" and i >= (ride or 1) then
+            return i
+        elseif not onTaxi and segment.mode == "ship" and nearestOn(segment.points, player) < SHIP_YARDS then
+            local arrival = Journey.Distance(segment.points[#segment.points], player)
+            if isFast or ride == i and not (arrival and arrival < SHIP_YARDS) then
+                return i
+            end
+        end
+    end
+    return nil
+end
+
+--- The character took off, no matter where to: the route is this flight and the way from
+--- its end to the goal.
+---@param flight GFFlight
+---@param goalNode GFNode
+---@param player GFPathPoint
+local function followFlight(flight, goalNode, player)
+    if cancelApproach then
+        cancelApproach()
+        cancelApproach = nil
+    end
+    local landing = flight.points[#flight.points]
+    ---@type GFTravelSegment
+    local segment = {
+        mode = "fly", points = flight.points,
+        board = ns.Travel.NewBoard("fly", flight.points[1], flight.name, goalNode),
+    }
+    followed, route, ride, rideIndex = flight, { segment }, 1, 2
+    rebuild(player)
+    local yards = goalNode.wx and Journey.Distance(landing, goalNode)
+    if not goalNode.wx or goalNode.mode == "hearth" or goalNode.mode == "death" or yards and yards < ARRIVED_YARDS then
+        return
+    end
+    local started = token
+    cancelApproach = ns.Travel.Find(landing, goalNode, function(segments)
+        if started == token and followed == flight then
+            route = { segment, unpack(segments or {}) }
+            rebuild(playerPoint())
+        end
+    end)
+end
+
+--- Keeps the way up to date while the player moves.
+function Trip.Look()
+    local current = Trip.Goal()
+    if not current or not isWanted() then
+        return
+    end
+    local player = playerPoint()
+    if not player then
+        if #Trip.stops > 0 then
+            Trip.legs, Trip.stops, Trip.revision = {}, {}, Trip.revision + 1
+        end
+        lastPlayer = nil
+        return
+    end
+    local yards = Trip.target and Journey.Distance(player, current)
+    if yards and yards < ARRIVED_YARDS then
+        Settings.PlaySound("arrived")
+        Trip.SetTarget(nil)
+        return
+    end
+    if not ride and lastPlayer and Journey.Distance(lastPlayer, player) == 0 then
+        lastLook = GetTime()
+        return
+    end
+    local isFlying = ns.Plain(UnitOnTaxi("player"))
+    local flight = isFlying and ns.Flights.Current() or nil
+    if flight and followed ~= flight then
+        lastPlayer, lastLook = player, GetTime()
+        followFlight(flight, current, player)
+        return
+    end
+    local before = ride
+    ride = findRide(player)
+    lastPlayer, lastLook = player, GetTime()
+    if before and not ride then
+        restart(true) -- arrived somewhere, from here on everything is new
+        return
+    end
+    if ride or isFlying then
+        if not ride then
+            route = nil -- on the way to an unknown place, the old way means nothing
+        end
+        rebuild(player)
+        return
+    end
+    local first = route and route[1]
+    local strayed = not first or nearestOn(first.points, player) > STRAY_YARDS
+    -- Where no way was found, only a new place makes another search worthwhile.
+    local moved = searchedFrom and Journey.Distance(searchedFrom, player)
+    if strayed and (not moved or moved > STRAY_YARDS) and not cancelApproach and GetTime() - lastSearch >= RETRY_SECONDS then
+        findApproach(player)
+    end
+    rebuild(player)
+end
+
+local clock = 0
+local ticker = CreateFrame("Frame")
+ticker:SetScript("OnUpdate", function(_, elapsed)
+    clock = clock + elapsed
+    if clock >= LOOK_SECONDS then
+        clock = 0
+        Trip.Look()
+    end
+end)
+Settings.OnChange(Trip.Refresh)

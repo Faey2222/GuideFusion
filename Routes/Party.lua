@@ -1,0 +1,600 @@
+local _, ns = ...
+
+local Wire, Adapter, Recipe, Routes = ns.Wire, ns.RouteAdapter, ns.Recipe, ns.Routes
+local QuestData, Sources, Settings = ns.QuestData, ns.Sources, ns.Settings
+
+-- What the players of a group who use GuideFusion tell each other: which guides they have,
+-- what they have done, and which step they are at. Guides themselves are never sent, only
+-- signs that show whether two players have the same one, and numbers of steps and quests.
+---@class GFParty
+---@field members GFPartyMember[]  the others, in the order of the group
+---@field revision number          grows whenever something about them changes
+---@field newcomers number         grows whenever somebody asks who is there
+---@field offer GFOffer|nil        a guide somebody made for the group
+local Party = { members = {}, revision = 0, newcomers = 0 }
+ns.Party = Party
+
+---@class GFPartyMember
+---@field unit string
+---@field name string        with realm
+---@field shown string
+---@field level number
+---@field class string       "MAGE"
+---@field classId number|nil
+---@field raceId number|nil
+---@field hasAddon boolean
+---@field hasData boolean    has QuestieDB
+---@field prints table<string, boolean>|nil
+---@field done table<number, boolean>|nil
+---@field log table<number, "log"|"ready">|nil
+---@field place GFPlaceInGuide|nil
+---@field tasksDone number
+---@field tasks number
+---@field have number|nil      of what the step wants collected or killed
+---@field need number|nil
+---@field problems string[]|nil  what they lack for the shared step
+---@field answer { share: string, state: string }|nil
+
+--- The group as a guide for all of it sees it.
+---@class GFTeam
+---@field level number
+---@field facts GFFacts
+---@field Allows fun(ref: GFGuideRef): boolean  whether everybody has the guide
+---@field StartOf fun(ref: GFGuideRef, chapter: GFRouteChapter): number|nil
+
+---@class GFOffer
+---@field from GFPartyMember
+---@field recipe GFRecipe
+---@field problem "guides"|"data"|nil
+---@field isUpdate boolean
+
+local PROTOCOL = 1
+local PRINT_LENGTH = 10
+local GREET_SECONDS, TICK_SECONDS, ASK_SECONDS, TELL_SECONDS = 1.5, 1, 30, 8
+local MAX_UNITS = 4
+local BUILD_MILLISECONDS = 9
+
+---@type table<string, GFPartyMember>  also those who are offline for a moment
+local known = {}
+---@type (fun())[]
+local listeners = {}
+
+--- Calls back whenever something about the group changed.
+---@param callback fun()
+function Party.OnChange(callback)
+    listeners[#listeners + 1] = callback
+end
+
+--- Tells everyone who listens.
+function Party.Changed()
+    Party.revision = Party.revision + 1
+    for _, callback in ipairs(listeners) do
+        callback()
+    end
+end
+
+---@param unit string
+---@return string|nil full
+---@return string|nil short
+local function nameOf(unit)
+    local name, realm = UnitName(unit)
+    name, realm = ns.Plain(name), ns.Plain(realm)
+    if type(name) ~= "string" then
+        return nil, nil
+    end
+    realm = type(realm) == "string" and realm ~= "" and realm or GetNormalizedRealmName()
+    return name .. "-" .. tostring(realm), name
+end
+
+---@param sender string
+---@return GFPartyMember|nil
+function Party.MemberOf(sender)
+    if not sender:find("-", 1, true) then
+        sender = sender .. "-" .. tostring(GetNormalizedRealmName())
+    end
+    for _, member in ipairs(Party.members) do
+        if member.name == sender then
+            return member
+        end
+    end
+    return nil
+end
+
+--- Reads who is in the group.
+---@return boolean hasNew
+function Party.ReadRoster()
+    ---@type GFPartyMember[]
+    local members = {}
+    local hasNew = false
+    for i = 1, IsInGroup() and MAX_UNITS or 0 do
+        local unit = "party" .. i
+        local name, shown = nil, nil
+        if UnitExists(unit) then
+            name, shown = nameOf(unit)
+        end
+        if name and shown then
+            local member = known[name]
+            if not member then
+                member, hasNew = { name = name, hasAddon = false, hasData = false, tasksDone = 0, tasks = 0, level = 0 }, true
+                known[name] = member
+            end
+            local _, class, classId = UnitClass(unit)
+            local _, _, raceId = UnitRace(unit)
+            local level = ns.Plain(UnitLevel(unit))
+            member.unit, member.shown = unit, shown
+            member.class, member.classId, member.raceId = ns.Plain(class), ns.Plain(classId), ns.Plain(raceId)
+            member.level = type(level) == "number" and level > 0 and level or member.level
+            members[#members + 1] = member
+        end
+    end
+    if #members == 0 then
+        known, Party.offer = {}, nil
+    end
+    Party.members = members
+    Party.Changed()
+    return hasNew
+end
+
+--- Lowest level in the group, the player's own included.
+---@return number|nil  nil without a group
+function Party.LowestLevel()
+    ---@type number|nil
+    local lowest
+    for _, member in ipairs(Party.members) do
+        if member.level > 0 then
+            lowest = math.min(lowest or UnitLevel("player"), member.level)
+        end
+    end
+    return lowest
+end
+Routes.LowestLevel = Party.LowestLevel
+
+---------------------------------------------------------------------------------------------
+-- Greeting: who else has GuideFusion
+
+---@param wantsAnswer boolean
+local function greet(wantsAnswer)
+    Wire.Send("H", ("%d;%d;%d;%d"):format(PROTOCOL, UnitLevel("player"), QuestData.IsAvailable() and 1 or 0, wantsAnswer and 1 or 0))
+end
+
+---@type string|nil, string|nil  progress as last sent
+local told, toldCount
+
+Wire.On("H", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local protocol, level, data, wants = text:match("^(%d+);(%d+);(%d);(%d)$")
+    if not member or tonumber(protocol) ~= PROTOCOL then
+        return
+    end
+    member.hasAddon, member.hasData, member.level = true, data == "1", tonumber(level) or member.level
+    if wants == "1" then
+        told, toldCount = nil, nil -- a newcomer needs the place again as well
+        Party.newcomers = Party.newcomers + 1
+        C_Timer.After(GREET_SECONDS, function() greet(false) end)
+    end
+    Party.Changed()
+end)
+
+---------------------------------------------------------------------------------------------
+-- State: guides and quests, only told when somebody plans a guide for the group
+
+--- Rising numbers as their distances, which can be made very small.
+---@param ids number[]  sorted
+---@return string
+local function writeIds(ids)
+    local parts, last = {}, 0
+    for i, id in ipairs(ids) do
+        parts[i], last = id - last, id
+    end
+    return table.concat(parts, ",")
+end
+
+---@param text string
+---@return table<number, boolean>
+local function readIds(text)
+    local ids, last = {}, 0
+    for step in text:gmatch("%d+") do
+        last = last + tonumber(step)
+        ids[last] = true
+    end
+    return ids
+end
+
+---@return string
+local function writeState()
+    local prints = {}
+    for print in pairs(Adapter.Prints()) do
+        prints[#prints + 1] = print
+    end
+    table.sort(prints)
+    local facts = Adapter.Facts()
+    ---@type number[], number[], number[]
+    local done, log, ready = {}, {}, {}
+    local ids = QuestData.IsAvailable() and QuestData.AllIds() or {}
+    local sorted = {}
+    for i, id in ipairs(ids) do
+        sorted[i] = id
+    end
+    table.sort(sorted)
+    for _, id in ipairs(sorted) do
+        if facts.IsDone(id) then
+            done[#done + 1] = id
+        elseif facts.IsOnQuest(id) then
+            table.insert(facts.IsReady(id) and ready or log, id)
+        end
+    end
+    return table.concat({ table.concat(prints), writeIds(done), writeIds(log), writeIds(ready) }, ";")
+end
+
+local lastTold, lastAsked = -TELL_SECONDS, -ASK_SECONDS
+
+Wire.On("Q", function(sender)
+    if Party.MemberOf(sender) and Settings.Get("partyShare") and GetTime() - lastTold >= TELL_SECONDS then
+        lastTold = GetTime()
+        Wire.Send("S", Wire.Pack(writeState()))
+    end
+end)
+
+Wire.On("S", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local prints, done, log, ready = (member and Wire.Unpack(text) or ""):match("^(%x*);([%d,]*);([%d,]*);([%d,]*)$")
+    if not (member and prints) then
+        return
+    end
+    member.prints, member.done, member.log = {}, readIds(done), {}
+    for print in prints:gmatch(("%x"):rep(PRINT_LENGTH)) do
+        member.prints[print] = true
+    end
+    for id in pairs(readIds(log)) do
+        member.log[id] = "log"
+    end
+    for id in pairs(readIds(ready)) do
+        member.log[id] = "ready"
+    end
+    Party.Changed()
+end)
+
+--- Asks the others for their guides and quests, unless that was just done.
+---@param isUrgent boolean|nil
+function Party.Ask(isUrgent)
+    local hasGap = false
+    for _, member in ipairs(Party.members) do
+        hasGap = hasGap or member.hasAddon and not member.prints
+    end
+    local wait = (isUrgent or hasGap) and TELL_SECONDS or ASK_SECONDS
+    if #Party.members > 0 and GetTime() - lastAsked >= wait and Wire.Send("Q", "") then
+        lastAsked = GetTime()
+    end
+end
+
+--- How many guides the player and a member have in common.
+---@param member GFPartyMember
+---@return number|nil  nil while it is unknown
+function Party.CommonWith(member)
+    if not member.prints then
+        return nil
+    end
+    local count = 0
+    for print in pairs(Adapter.Prints()) do
+        count = count + (member.prints[print] and 1 or 0)
+    end
+    return count
+end
+
+--- Members a guide can be made for.
+---@return GFPartyMember[]
+function Party.Partners()
+    ---@type GFPartyMember[]
+    local partners = {}
+    for _, member in ipairs(Party.members) do
+        if member.hasAddon and member.hasData then
+            partners[#partners + 1] = member
+        end
+    end
+    return partners
+end
+
+--- Everything a guide for the player and all partners has to know.
+---@return GFTeam|nil
+---@return "alone"|"waiting"|nil problem
+function Party.Team()
+    local partners = Party.Partners()
+    if #partners == 0 then
+        return nil, "alone"
+    end
+    local level = UnitLevel("player")
+    for _, member in ipairs(partners) do
+        if not (member.prints and member.done and member.log) then
+            return nil, "waiting"
+        end
+        level = math.min(level, member.level)
+    end
+    local own = Adapter.Facts()
+    ---@param id number
+    ---@param test fun(member: GFPartyMember): boolean
+    ---@return boolean
+    local function all(id, test)
+        for _, member in ipairs(partners) do
+            if not test(member) then
+                return false
+            end
+        end
+        return true
+    end
+    ---@type GFFacts
+    local facts = {
+        level = level, greenRange = 5 + math.floor(level / 10),
+        IsDone = function(id)
+            return own.IsDone(id) and all(id, function(member) return member.done[id] == true end)
+        end,
+        IsOnQuest = function(id)
+            return own.IsOnQuest(id) and all(id, function(member) return member.log[id] ~= nil end)
+        end,
+        IsReady = function(id)
+            return own.IsReady(id) and all(id, function(member) return member.log[id] == "ready" end)
+        end,
+        IsPlanned = own.IsPlanned, QuestLevel = own.QuestLevel, Prerequisites = own.Prerequisites,
+        Suits = function(id)
+            return all(id, function(member) return QuestData.Suits(id, member.classId, member.raceId) end)
+        end,
+    }
+    ---@type GFTeam
+    return {
+        level = level, facts = facts,
+        Allows = function(ref)
+            local print = Adapter.Print(ref)
+            return print ~= nil and all(0, function(member) return member.prints[print] == true end)
+        end,
+        StartOf = function(ref, chapter)
+            -- Where the last one of them is, if they all follow this guide already.
+            local start = Adapter.CurrentStep(ref, chapter)
+            local print = Adapter.Print(ref)
+            for _, member in ipairs(partners) do
+                local place = member.place
+                if not (start and place and place.guide == print) then
+                    return nil
+                end
+                for i = chapter.tips + 1, start - 1 do
+                    if chapter.steps[i] and chapter.steps[i].line >= place.line then
+                        start = i
+                        break
+                    end
+                end
+            end
+            return start
+        end,
+    }, nil
+end
+
+---------------------------------------------------------------------------------------------
+-- A guide for the group: only its recipe goes out, everyone makes it of their own guides
+
+--- Offers a guide to everyone in the group who can use it.
+---@param route GFRoute
+---@param onProgress fun(sent: number, total: number)|nil
+---@return boolean
+function Party.Share(route, onProgress)
+    local text = #Party.Partners() > 0 and Recipe.Write(route)
+    if not text then
+        return false
+    end
+    for _, member in ipairs(Party.members) do
+        member.answer = member.hasAddon and { share = route.share, state = "asked" } or nil
+    end
+    Party.Changed()
+    return Wire.Send("R", Wire.Pack(text), onProgress)
+end
+
+---@param share string
+---@param state "yes"|"no"|"guides"|"data"|"failed"
+local function answer(share, state)
+    Wire.Send("A", share .. ";" .. state)
+end
+
+Wire.On("A", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local share, state = text:match("^(%x+);(%l+)$")
+    if member and share then
+        member.answer = { share = share, state = state }
+        Party.Changed()
+    end
+end)
+
+Wire.On("R", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local plain = member and Wire.Unpack(text)
+    if not (member and plain) then
+        return
+    end
+    local recipe, prints = Recipe.Read(plain)
+    if not recipe then
+        return
+    end
+    local needsData = false
+    for _, chapter in ipairs(recipe.chapters) do
+        needsData = needsData or chapter.tasks ~= nil
+    end
+    ---@type "guides"|"data"|nil
+    local problem = needsData and not QuestData.IsAvailable() and "data" or Recipe.Missing(prints) > 0 and "guides" or nil
+    Party.offer = { from = member, recipe = recipe, problem = problem, isUpdate = Routes.OfShare(recipe.share) ~= nil }
+    if problem then
+        answer(recipe.share, problem)
+    end
+    Party.Changed()
+end)
+
+function Party.Decline()
+    local offer = Party.offer
+    Party.offer = nil
+    if offer and not offer.problem then
+        answer(offer.recipe.share, "no")
+    end
+    Party.Changed()
+end
+
+--- Makes the offered guide in small portions and starts it.
+---@param onProgress fun(done: number, total: number)
+---@param onDone fun(route: GFRoute|nil, err: string|nil)
+function Party.Accept(onProgress, onDone)
+    local offer = Party.offer
+    if not offer or offer.problem then
+        return
+    end
+    Party.offer = nil
+    local began = 0
+    local thread = coroutine.create(function()
+        return Recipe.Build(offer.recipe, function(done, total)
+            if debugprofilestop() - began > BUILD_MILLISECONDS then
+                coroutine.yield(done, total)
+            end
+        end)
+    end)
+    ---@param route GFRoute|nil
+    ---@param err string|nil
+    local function finish(route, err)
+        answer(offer.recipe.share, route and "yes" or "failed")
+        onDone(route, err)
+        Party.Changed()
+    end
+    local function go()
+        began = debugprofilestop()
+        local ok, first, second = coroutine.resume(thread)
+        if not ok then
+            geterrorhandler()(first)
+            finish(nil, tostring(first))
+        elseif coroutine.status(thread) ~= "dead" then
+            onProgress(first, second)
+            C_Timer.After(0, go)
+        elseif not first then
+            finish(nil, ns.L.PARTY_NEEDS_GUIDES)
+        else
+            ---@type GFRoute
+            local route = first
+            local old = Routes.OfShare(route.share)
+            if old then
+                -- The same guide after a change: what lies behind the player stays as it was.
+                route.id, route.name, route.version = old.id, old.name, old.version
+                route.entries, route.omitted, route.ownSteps = old.entries, old.omitted, old.ownSteps
+                route.nextUid = math.max(route.nextUid, old.nextUid)
+                Routes.Replan(route)
+            end
+            local started, err = Routes.Start(route)
+            finish(started and route or nil, err)
+        end
+    end
+    C_Timer.After(0, go)
+end
+
+---------------------------------------------------------------------------------------------
+-- Progress
+
+--- Tasks of the current step.
+---@return number done
+---@return number total
+---@return number have  of what is to be collected or killed
+---@return number need
+local function countTasks()
+    local ref = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    local state = source and source.GetState(0)
+    local done, total, have, need = 0, 0, 0, 0
+    for _, step in ipairs(state and state.steps or {}) do
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            if line.Toggle then
+                done, total = done + (line.isDone and 1 or 0), total + 1
+                for a, b in line.text:gsub("|T.-|t", ""):gmatch("%f[%d](%d+)/(%d+)%f[%D]") do
+                    have, need = have + math.min(tonumber(a) or 0, tonumber(b) or 0), need + tonumber(b)
+                end
+            end
+        end
+    end
+    return done, total, have, need
+end
+
+--- Tells the others where the player is, if that changed.
+function Party.Tell()
+    local hasListener = false
+    for _, member in ipairs(Party.members) do
+        hasListener = hasListener or member.hasAddon
+    end
+    if not hasListener then
+        return
+    end
+    local text, count = "-", "0;0"
+    local place = Settings.Get("partyShare") and Adapter.Place()
+    if place then
+        local done, total, have, need = countTasks()
+        count = ("%d;%d"):format(have, need)
+        text = ("%s;%d;%d;%s;%d;%d;%d;%d"):format(place.guide, place.chapter, place.line, place.mark, place.step, place.total, done, total)
+    end
+    if text ~= told and Wire.Send("P", text) then
+        told = text
+    end
+    if count ~= (toldCount or "0;0") and Wire.Send("O", count) then
+        toldCount = count
+    end
+end
+
+Wire.On("O", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local have, need = text:match("^(%d%d?%d?%d?%d?);(%d%d?%d?%d?%d?)$")
+    if member and have then
+        member.have, member.need = tonumber(have), tonumber(need)
+        Party.Changed()
+    end
+end)
+
+Wire.On("P", function(sender, text)
+    local member = Party.MemberOf(sender)
+    if not member then
+        return
+    end
+    local guide, chapter, line, mark, step, total, done, tasks =
+        text:match("^(R?%x*);(%d+);(%-?%d+);([%w%+_]*);(%d+);(%d+);(%d+);(%d+)$")
+    member.place = guide and {
+        guide = guide, chapter = tonumber(chapter), line = tonumber(line), mark = mark, step = tonumber(step), total = tonumber(total),
+    } or nil
+    member.tasksDone, member.tasks = tonumber(done) or 0, tonumber(tasks) or 0
+    Party.Changed()
+end)
+
+local clock, isGreetPending = 0, false
+local events = CreateFrame("Frame")
+events:SetScript("OnUpdate", function(_, elapsed)
+    clock = clock + elapsed
+    if clock >= TICK_SECONDS then
+        clock = 0
+        if #Party.members > 0 then
+            Party.Tell()
+        end
+    end
+end)
+
+---@param event string
+---@param unit string|nil
+function Party.OnEvent(event, unit)
+    if event == "UNIT_LEVEL" then
+        if type(unit) ~= "string" or not unit:match("^party%d$") then
+            return
+        end
+        local before = Party.LowestLevel()
+        Party.ReadRoster()
+        local id = Adapter.Progress()
+        if Party.LowestLevel() ~= before and id and Routes.list[id] and Routes.list[id].share then
+            Routes.AdaptSoon()
+        end
+        return
+    end
+    local hasNew = Party.ReadRoster()
+    if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
+        isGreetPending = true
+        C_Timer.After(GREET_SECONDS, function()
+            isGreetPending, told, toldCount = false, nil, nil
+            greet(true)
+        end)
+    end
+end
+for _, event in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "UNIT_LEVEL" }) do
+    events:RegisterEvent(event)
+end
+events:SetScript("OnEvent", function(_, event, unit) Party.OnEvent(event, unit) end)

@@ -1,0 +1,11 @@
+package-as: GuideFusion
+
+manual-changelog:
+    filename: CHANGELOG.md
+    markup-type: markdown
+
+ignore:
+    - tests
+    - tools
+    - .gitignore
+    - .gitattributes

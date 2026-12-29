@@ -1,0 +1,1097 @@
+local _, ns = ...
+
+local L, Theme, Sources, Settings = ns.L, ns.Theme, ns.Sources, ns.Settings
+local Floating = ns.Floating
+
+-- The window for questing: what to do now, what runs alongside, what comes next. It takes
+-- the place of the guide addon's own window, which keeps working in the background.
+-- Three views: "full" with all steps of the guide, "compact" with the next ones, "ultra"
+-- with nothing but the task and, below it, where in the guide and the world it belongs.
+---@class GFStepWindow
+---@field frame Frame|table|nil
+---@field signature string|nil
+---@field scroll number      how far the current step is scrolled
+---@field range number       how far it can be
+---@field bodyTop number     where it begins in the window
+---@field scrollKey string|nil  guide and step it belongs to
+---@field listHeight number  of the step list, smaller than set if the window gets too high
+local StepWindow = {}
+ns.StepWindow = StepWindow
+
+local READ_SECONDS = 0.25
+-- Name of the guide, below it the way through its steps.
+local TITLE_HEIGHT, TOOLS_HEIGHT = 34, 28
+local HEADER = TITLE_HEIGHT + TOOLS_HEIGHT
+local PADDING, GAP, LINE_GAP = 14, 6, 7
+-- Columns: sign, text, box to tick off.
+local ICON, BOX, BUTTON = 14, 14, 22
+local TEXT_LEFT, BOX_ROOM = PADDING + ICON + 9, BOX + 10
+local PLACE_HEIGHT, FOOTER = 38, 26
+local TIMER_HEIGHT, TIMER_LINE = 26, 2
+local ORIGIN_HEIGHT = 22
+local SMALL_TOP, META_HEIGHT = 5, 22
+-- More steps than this at once were skipped, not finished.
+local FINISHED_AT_ONCE = 3
+-- Sign after the guide's name: it opens a menu.
+local PICK_ICON, PICK_ROOM = 9, 16
+-- The rows cover the whole window, so buttons between them have to lie higher.
+local BUTTON_LEVELS = 20
+local MAX_RULES = 2
+-- With a limited height: what is left at least of the current step and of the list.
+local BODY_MIN, LIST_MIN = 60, 80
+local WHEEL_STEP = 30
+
+---@param frame Frame|table
+---@param icon string
+---@param tip string
+---@param onClick fun()
+---@return Button|table
+local function headerButton(frame, icon, tip, onClick)
+    return Theme.GlyphButton(frame, BUTTON, icon, onClick, function(tooltip) tooltip:SetText(tip) end, Theme.guide)
+end
+
+---@param direction 1|-1
+local function goToStep(direction)
+    local ref = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    if source then
+        source.GoToStep(direction)
+        StepWindow.Read()
+    end
+end
+
+local WASH_ALPHA = 0.35 -- strips let the window shine through
+
+function StepWindow.Create()
+    StepWindow.wait, StepWindow.origin = nil, nil
+    local frame = CreateFrame("Frame", "GuideFusionSteps", UIParent, "BackdropTemplate")
+    frame:SetFrameStrata("MEDIUM")
+    Theme.Panel(frame, Theme.guide.background)
+    StepWindow.frame, StepWindow.rows, StepWindow.bars = frame, {}, {}
+    -- The edge the stored place counts from; the setting takes over once a guide fills the window.
+    local place = GuideFusionDB.floating and GuideFusionDB.floating.tracker
+    frame.growsDown, frame.growsUp = true, not place or place[1] == "BOTTOMLEFT"
+    frame:SetSize(Settings.Get("trackerWidth"), HEADER)
+    Floating.Attach(frame, "tracker", { "BOTTOMRIGHT", -60, 200 })
+    frame:SetScript("OnMouseUp", function(_, button) StepWindow.OnMouseUp(button) end)
+
+    frame.facets = Theme.Facets(frame, HEADER + 30, 0.4, Theme.guide)
+    frame.facets:SetPoint("TOPLEFT", 1, -1)
+    frame.facets:SetPoint("TOPRIGHT", -1, -1)
+    frame.open = headerButton(frame, "sidebar", L.OPEN_WINDOW, function() ns.MainWindow:OpenStart() end)
+    frame.open:SetPoint("TOPRIGHT", -PADDING + 6, -(TITLE_HEIGHT - BUTTON) / 2)
+    frame.view = headerButton(frame, "more", L.MENU, function() StepWindow.ShowMenu() end)
+    frame.view:SetFrameLevel(frame:GetFrameLevel() + BUTTON_LEVELS)
+    frame.pick = CreateFrame("Button", nil, frame)
+    frame.pick:SetPoint("TOPLEFT", 1, -1)
+    frame.pick:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -PADDING - BUTTON * 2, -TITLE_HEIGHT)
+    frame.name = Theme.Text(frame, "body", Theme.guide.bright)
+    frame.badge = Theme.Badge(frame, Theme.guide)
+    frame.badge:SetPoint("LEFT", frame, "TOPLEFT", PADDING, -TITLE_HEIGHT / 2)
+    frame.underline = Theme.Texture(frame, "OVERLAY", nil, Theme.guide.accent)
+    frame.underline:SetHeight(2)
+    frame.underline:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", PADDING, -TITLE_HEIGHT - 1)
+    frame.pick.icon = Theme.Texture(frame, "ARTWORK", Theme.Media("collapse"), Theme.guide.muted)
+    frame.pick.icon:SetSize(PICK_ICON, PICK_ICON)
+    frame.pick.icon:SetPoint("LEFT", frame.name, "RIGHT", PICK_ROOM - PICK_ICON, 0)
+    frame.pick:SetScript("OnClick", function() ns.GuideMenu.Show() end)
+    frame.pick:SetScript("OnEnter", function()
+        frame.pick.icon:SetVertexColor(unpack(Theme.guide.accent))
+        ns.Tip:SetOwner(frame.pick, "ANCHOR_TOP")
+        ns.Tip:SetText(L.SWITCH_GUIDE)
+        ns.Tip:Show()
+    end)
+    frame.pick:SetScript("OnLeave", function()
+        frame.pick.icon:SetVertexColor(unpack(Theme.guide.muted))
+        ns.Tip:Hide()
+    end)
+    Floating.Forward(frame.pick, frame)
+
+    local middle = -TITLE_HEIGHT - TOOLS_HEIGHT / 2
+    frame.back = headerButton(frame, "back", L.STEP_BACK, function() goToStep(-1) end)
+    frame.back:SetPoint("LEFT", frame, "TOPLEFT", PADDING - 6, middle)
+    frame.count = Theme.Text(frame, "note", Theme.guide.text)
+    frame.count:SetPoint("LEFT", frame.back, "RIGHT", 4, 0)
+    frame.next = headerButton(frame, "expand", L.STEP_NEXT, function() goToStep(1) end)
+    frame.next:SetPoint("LEFT", frame.count, "RIGHT", 4, 0)
+    frame.place = headerButton(frame, "pin", L.SERVICES, function() ns.TargetMenu.Show() end)
+    frame.place:SetPoint("RIGHT", frame, "TOPRIGHT", -PADDING + 6, middle)
+    frame.map = headerButton(frame, "chart", L.STEP_ON_MAP, function()
+        local _, step = Sources.GetActive()
+        if step then
+            ns.MainWindow:ShowStep(step)
+        end
+    end)
+    frame.map:SetPoint("RIGHT", frame.place, "LEFT", 0, 0)
+    ns.GuideTabs.Create(frame)
+
+    -- What the current steps say. With a limited height it is scrolled between header and footer.
+    -- Places in the content count from the upper edge of the window, like everywhere else.
+    frame.body = CreateFrame("Frame", nil, frame)
+    frame.body:SetClipsChildren(true)
+    frame.body:SetScript("OnMouseWheel", function(_, delta) StepWindow.ScrollTo(StepWindow.scroll - delta * WHEEL_STEP) end)
+    local content = CreateFrame("Frame", nil, frame.body)
+    frame.content = content
+    StepWindow.scroll, StepWindow.range = 0, 0
+    StepWindow.scrollBar = ns.ScrollBar.New(frame.body, function(share) StepWindow.ScrollTo(share * StepWindow.range) end, Theme.guide)
+    frame.headRule, frame.footRule = Theme.Rule(frame, Theme.guide), Theme.Rule(frame, Theme.guide)
+    ---@type (Texture|table)[]
+    frame.rules = {}
+    for i = 1, MAX_RULES do
+        frame.rules[i] = Theme.Rule(content, Theme.guide)
+    end
+    frame.placeIcon = Theme.Texture(content, "ARTWORK", Theme.Media("pin"), Theme.guide.accent)
+    frame.placeIcon:SetSize(ICON + 2, ICON + 2)
+    frame.placeName = Theme.Text(content, "place", Theme.guide.bright)
+    frame.placeNote = Theme.Text(content, "small", Theme.guide.muted)
+    frame.meta = Theme.Text(frame, "small", Theme.guide.muted)
+    frame.ruler = Theme.Text(frame, "body", Theme.guide.text)
+    frame.ruler:Hide()
+    frame.border = Theme.Border(frame, Theme.guide)
+    frame.bar = Theme.Bar(frame, 100, 3, Theme.guide)
+    frame.share = Theme.Text(frame, "small", Theme.guide.text)
+    StepWindow.list = ns.StepList.New(frame, function() StepWindow.ShowMenu() end)
+    frame:Hide()
+
+    local driver, clock = CreateFrame("Frame"), 0
+    driver:SetScript("OnUpdate", function(_, elapsed)
+        clock = clock + elapsed
+        if clock >= READ_SECONDS then
+            clock = 0
+            StepWindow.Read()
+            -- Again and again, because RestedXP builds some of its frames late.
+            StepWindow.TidyUp()
+        end
+    end)
+    StepWindow.Refresh()
+end
+
+---@param button string
+function StepWindow.OnMouseUp(button)
+    if button == "RightButton" then
+        StepWindow.ShowMenu()
+    end
+end
+
+---@return GFMenuRow[]
+local function viewRows()
+    ---@type GFMenuRow[]
+    local rows = {}
+    for i, view in ipairs({ "full", "compact", "ultra" }) do
+        rows[i] = {
+            text = L["CHOICE_" .. view], color = view == Settings.Get("trackerView") and Theme.colors.accent or nil,
+            onClick = function() Settings.Set("trackerView", view) end,
+        }
+    end
+    return rows
+end
+
+--- Views and everything the smaller ones have no room for.
+function StepWindow.ShowMenu()
+    StepWindow.menu = StepWindow.menu or ns.Menu.New(UIParent)
+    StepWindow.menu:Show({
+        { text = L.STEP_NEXT, icon = "play", onClick = function() goToStep(1) end },
+        { text = L.STEP_BACK, icon = "back", onClick = function() goToStep(-1) end },
+        { isRule = true },
+        { text = L.SWITCH_GUIDE, icon = "book", submenu = function() return ns.GuideMenu.Rows() end },
+        { text = L.TABS, icon = "steps", submenu = ns.GuideTabs.Rows },
+        { text = L.SERVICES, icon = "pin", submenu = ns.TargetMenu.Rows },
+        { isRule = true },
+        { text = L.VIEW, icon = "rows", submenu = viewRows },
+        { text = L.OPEN_WINDOW, icon = "sidebar", onClick = function() ns.MainWindow:OpenStart() end },
+    })
+end
+
+---@param index number
+---@return Button|table
+function StepWindow.GetRow(index)
+    local frame = StepWindow.frame
+    local row = StepWindow.rows[index]
+    if row then
+        return row
+    end
+    row = CreateFrame("Button", nil, frame.content)
+    row.wash = Theme.Texture(row, "BACKGROUND", Theme.Media("fade"), Theme.guide.hover)
+    row.wash:SetAllPoints()
+    row.wash:Hide()
+    row.flash = Theme.Texture(row, "BACKGROUND", Theme.Media("fade"), Theme.guide.done)
+    row.flash:SetAllPoints()
+    row.flash:Hide()
+    row.icon = Theme.Texture(row, "ARTWORK", nil, Theme.guide.muted)
+    row.icon:SetSize(ICON, ICON)
+    row.box = Theme.Texture(row, "ARTWORK", Theme.Media("box"), Theme.guide.muted)
+    row.box:SetSize(BOX, BOX)
+    row.text = Theme.Text(row, "body", Theme.guide.text)
+    row.text:SetWordWrap(true)
+    row.text:SetSpacing(2)
+    row:SetScript("OnEnter", function()
+        local action = row.tip or row.line and row.line.Toggle and (row.line.isDone and L.LINE_REOPEN or L.LINE_DONE)
+        if action then
+            ns.Motion.Light(row.wash, true)
+            row.box:SetVertexColor(unpack(Theme.guide.accent))
+        end
+        if action or row.about then
+            ns.Tip:SetOwner(row, "ANCHOR_LEFT")
+            for i, text in ipairs(row.about or {}) do
+                ns.Tip:AddLine(text, unpack(i > 1 and Theme.guide.text or Theme.guide.bright))
+            end
+            if action then
+                ns.Tip:AddLine(action, unpack(row.about and Theme.guide.accent or Theme.guide.bright))
+            end
+            ns.Tip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function()
+        ns.Motion.Light(row.wash, false)
+        row.box:SetVertexColor(unpack(not row.tip and row.line and row.line.isDone and Theme.guide.done or Theme.guide.muted))
+        ns.Tip:Hide()
+    end)
+    row:SetScript("OnClick", function()
+        if row.onClick then
+            row.onClick()
+        elseif row.line and row.line.Toggle then
+            row.line.Toggle(not row.line.isDone)
+        end
+        StepWindow.Read()
+    end)
+    row:SetScript("OnMouseUp", function(_, button) StepWindow.OnMouseUp(button) end)
+    -- Rows cover the window, so they have to let it be dragged.
+    Floating.Forward(row, frame)
+    StepWindow.rows[index] = row
+    return row
+end
+
+--- Everything visible as one text, to notice changes.
+---@param state GFGuideState
+---@param timers GFTimer[]
+---@return string
+local function signatureOf(state, timers)
+    -- Levels taken from the quests are only known a while after the login.
+    local ref = Sources.GetActive()
+    local info = ref and ns.DungeonIndex.Get(ref)
+    local low = tostring(info and info.low)
+    local parts = { state.name, tostring(state.step), tostring(state.total), low, state.problem or "", tostring(Settings.revision),
+        ns.GuideTabs.Signature(), ns.Wait.Text() or "", ns.Routes.OriginName(ref) or "" }
+    for _, timer in ipairs(timers) do
+        parts[#parts + 1] = "@" .. timer.text
+    end
+    for _, step in ipairs(state.steps) do
+        parts[#parts + 1] = "#" .. tostring(step.index)
+        for _, line in ipairs(step.lines) do
+            parts[#parts + 1] = (line.isDone and "+" or "-") .. line.text
+        end
+    end
+    for _, text in ipairs(state.following) do
+        parts[#parts + 1] = text
+    end
+    return table.concat(parts, "\n")
+end
+
+--- Reads the guide addon and draws the window if something changed.
+function StepWindow.Read()
+    local frame = StepWindow.frame
+    -- Also while the window is hidden, because the arrow and the route follow these colours.
+    if Theme.UseGuide(ns.Routes.IsForeign(Sources.GetActive())) then
+        StepWindow.signature = nil
+        StepWindow.ApplyAlpha()
+    end
+    local isWanted = Settings.Get("tracker") and not (Settings.Get("trackerCombat") and InCombatLockdown())
+    if not isWanted or #Sources.Available() == 0 then
+        StepWindow.signature = nil
+        frame:Hide()
+        return
+    end
+    ns.Tabs.Sync()
+    local ref = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    local view = Settings.Get("trackerView")
+    local state = source and source.GetState(view == "compact" and Settings.Get("trackerNext") or 0) or {
+        name = "GuideFusion", step = 0, total = 0, steps = {}, following = {},
+        problem = L.NO_ACTIVE, Repair = function() ns.MainWindow:OpenStart() end,
+    }
+    ---@type GFTimer[]
+    local timers = {}
+    for _, each in ipairs(Settings.Get("trackerTimers") and Sources.Available() or {}) do
+        for _, timer in ipairs(each.GetTimers()) do
+            timers[#timers + 1] = timer
+        end
+    end
+    -- The guide addon does not know the time of every flight.
+    local flight = Settings.Get("trackerTimers") and ns.Flights.Timer()
+    if flight then
+        for i = #timers, 1, -1 do
+            if timers[i].text == flight.text then
+                -- It knows the time to the second, but only begins once the character is in the air.
+                flight = { text = flight.text, from = flight.from, till = timers[i].till }
+                table.remove(timers, i)
+            end
+        end
+        flight.icon = "flight"
+        table.insert(timers, 1, flight)
+    end
+    local signature = signatureOf(state, timers)
+    if signature ~= StepWindow.signature then
+        StepWindow.signature = signature
+        local isNewStep = StepWindow.PlayProgress(state)
+        StepWindow.Draw(state, timers)
+        StepWindow.ShowProgress(state, isNewStep)
+        -- Only with a guide: the edge that is held then must not be that of an empty window.
+        if state.total > 0 then
+            Floating.SetGrowth(frame, Settings.Get("trackerGrow") == "growUp")
+        end
+    end
+    StepWindow.UpdateTimers(timers)
+    ns.GuideTabs.Place()
+    if source and view == "full" and state.total > 0 then
+        StepWindow.list:Read(source, state.step, Settings.Get("trackerWidth") - 2, StepWindow.listHeight)
+    else
+        StepWindow.list:Hide()
+    end
+    -- One line has no room for buttons, so its only one appears under the mouse.
+    frame.view:SetShown(view ~= "ultra" or frame:IsMouseOver())
+    if not frame:IsShown() then
+        frame:Show()
+        ns.Motion.Fade(frame, 0, 1)
+    end
+end
+
+--- Header with name, count and buttons; the smallest view has none.
+---@param state GFGuideState
+---@param isUltra boolean
+function StepWindow.DrawHeader(state, isUltra)
+    local frame = StepWindow.frame
+    local hasSteps = state.total > 0
+    local width = Settings.Get("trackerWidth")
+    frame.count:SetText(hasSteps and ("%d / %d"):format(state.step, state.total) or "")
+    for _, part in ipairs({ frame.facets, frame.name, frame.underline, frame.pick, frame.pick.icon, frame.open }) do
+        part:SetShown(not isUltra)
+    end
+    for _, part in ipairs({ frame.back, frame.count, frame.next, frame.map, frame.place }) do
+        part:SetShown(hasSteps and not isUltra)
+    end
+    -- The sign follows the name directly, so the name is only as wide as it has to be.
+    local room = width - PADDING * 2 - BUTTON * 2 - PICK_ROOM
+    frame.underline:SetWidth(Theme.SetGuide(frame.name, frame.badge, state.name, room, Sources.GetActive() or nil) + PICK_ROOM)
+    frame.badge:SetShown(frame.badge:IsShown() and not isUltra)
+    frame.view:ClearAllPoints()
+    if not isUltra then
+        frame.view:SetPoint("RIGHT", frame.open, "LEFT", 0, 0)
+    end
+end
+
+--- Where the player is needed now: the person to talk to, or else the zone.
+---@param state GFGuideState
+---@return string|nil name
+---@return string note
+local function placeOf(state)
+    local zone = state.map and ns.Geo.MapName(state.map)
+    ---@type GFSign|table|nil, string|nil
+    local task, quest
+    for _, step in ipairs(state.steps) do
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            local person = line.icon == "talk" and line.text:match("|c%x%x%x%x%x%x%x%x(.-)|r")
+            if person and person ~= "" then
+                return person, zone or ""
+            end
+            if line.sign and not task then
+                task, quest = line.sign, line.quest
+            elseif line.quest ~= quest and line.sign then
+                quest = nil -- several quests, no single name
+            end
+        end
+    end
+    return zone, task and Theme.SignText(task) .. (quest and ": " .. quest or "") or ""
+end
+
+---@param state GFGuideState
+---@param top number
+---@return number top  below it
+function StepWindow.DrawPlace(state, top)
+    local frame = StepWindow.frame
+    local name, note = placeOf(state)
+    for _, part in ipairs({ frame.placeIcon, frame.placeName, frame.placeNote }) do
+        part:SetShown(name ~= nil)
+    end
+    if not name then
+        return top
+    end
+    frame.placeIcon:SetPoint("TOPLEFT", PADDING - 1, -top - 3)
+    frame.placeName:SetPoint("TOPLEFT", TEXT_LEFT, -top)
+    frame.placeName:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
+    frame.placeName:SetText(name)
+    frame.placeNote:SetPoint("TOPLEFT", TEXT_LEFT, -top - 19)
+    frame.placeNote:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
+    frame.placeNote:SetText(note)
+    return top + (note ~= "" and PLACE_HEIGHT or PLACE_HEIGHT - 14)
+end
+
+--- How far the guide is, at the lower end; in the smallest view only a line.
+---@param state GFGuideState
+---@param isUltra boolean
+function StepWindow.DrawProgress(state, isUltra)
+    local frame, width = StepWindow.frame, Settings.Get("trackerWidth")
+    local share = math.min(1, state.step / math.max(1, state.total))
+    frame.bar:SetShown(state.total > 0)
+    frame.share:SetShown(state.total > 0 and not isUltra)
+    frame.bar:ClearAllPoints()
+    if isUltra then
+        frame.bar:SetSize(width - 2, 2)
+        frame.bar:SetPoint("BOTTOMLEFT", 1, 1)
+    else
+        frame.share:SetText(("%d %%"):format(share * 100))
+        frame.share:SetPoint("RIGHT", frame, "BOTTOMRIGHT", -PADDING, FOOTER / 2)
+        frame.bar:SetSize(width - PADDING * 2 - 44, 3)
+        frame.bar:SetPoint("LEFT", frame, "BOTTOMLEFT", PADDING, FOOTER / 2)
+    end
+    frame.bar:SetShare(share)
+end
+
+--- What the smallest view shows: the first task to tick off, and what the guide says about it.
+--- The current step comes before those that run alongside.
+---@param state GFGuideState
+---@return GFActiveStep|nil step
+---@return GFStepLine|nil task    without one there is only the text
+---@return GFStepLine|nil advice  what to do for it
+---@return number more            other open tasks
+local function firstTask(state)
+    ---@type GFActiveStep|nil, GFStepLine|nil, GFStepLine|nil
+    local found, task, advice
+    ---@type GFActiveStep|nil, GFStepLine|nil
+    local spareStep, spare
+    local open = 0
+    for _, isMain in ipairs({ true, false }) do
+        for _, step in ipairs(state.steps) do
+            ---@type GFStepLine|nil
+            local said
+            for _, line in ipairs((step.isMain == true) == isMain and step.lines or {}) do
+                if line.Toggle and not line.isDone then
+                    open = open + 1
+                    if not task then
+                        found, task, advice = step, line, said
+                    end
+                elseif not line.Toggle and not line.isHint then
+                    said = line
+                end
+                -- Better the text of a step without tasks than one that is ticked off.
+                if not spare or spare.isHint and not line.isHint or spare.Toggle and not line.Toggle and not line.isHint then
+                    spareStep, spare = step, line
+                end
+            end
+        end
+    end
+    if not task then
+        return spareStep, nil, spare, 0
+    end
+    return found, task, advice, open - 1
+end
+
+--- Everything the current steps say, for the tooltip of the smallest view.
+---@param state GFGuideState
+---@return string[]
+local function wholeStep(state)
+    local texts = { state.total > 0 and L.STEP_OF:format(state.step, state.total) or state.name }
+    ---@type string|nil
+    local quest
+    for _, step in ipairs(state.steps) do
+        for _, line in ipairs(step.lines) do
+            local text = Theme.WithoutColors(line.text)
+            if line.quest and line.quest ~= quest then
+                quest = line.quest
+                texts[#texts + 1] = Theme.InColor(quest, Theme.guide.accent)
+            end
+            texts[#texts + 1] = line.isDone and line.Toggle and Theme.InColor(text, Theme.guide.done)
+                or line.isHint and Theme.InColor(text, Theme.guide.hint) or text
+        end
+    end
+    return texts
+end
+
+--- The smallest view: what to do and how far it is.
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil): table
+---@param state GFGuideState
+---@return number more  other open tasks
+function StepWindow.DrawTask(add, state)
+    local step, task, advice, more = firstTask(state)
+    ---@type table[]
+    local rows = {}
+    if step and advice then
+        rows[1] = StepWindow.AddLine(add, step, advice)
+        if not task then
+            -- Nothing to tick off: the sign at its end leads on to the next step.
+            rows[1].onClick, rows[1].tip = function() goToStep(1) end, L.STEP_FINISH
+            rows[1].box:SetTexture(Theme.Media("expand"))
+            rows[1].box:SetVertexColor(unpack(Theme.guide.muted))
+            rows[1].box:Show()
+        end
+    end
+    if step and task then
+        rows[#rows + 1] = StepWindow.AddLine(add, step, task)
+    end
+    local about = wholeStep(state)
+    for _, row in ipairs(rows) do
+        row.about = about
+    end
+    return more
+end
+
+--- Last line of the smallest view: where in guide and world this belongs.
+---@param state GFGuideState
+---@param more number  other open tasks
+---@param top number
+---@return number top  below it
+function StepWindow.DrawMeta(state, more, top)
+    local frame = StepWindow.frame
+    local hasSteps = state.total > 0
+    local x = -PADDING - 1 - BOX / 2
+    if not hasSteps then
+        frame.view:SetPoint("CENTER", frame, "TOPRIGHT", x, -SMALL_TOP - (ICON + LINE_GAP) / 2)
+        return top
+    end
+    local zone = state.map and ns.Geo.MapName(state.map)
+    ---@type string[]
+    local parts = { ("%d / %d"):format(state.step, state.total) }
+    parts[#parts + 1] = more > 0 and Theme.InColor(L.MORE_OPEN:format(more), Theme.guide.accent) or nil
+    parts[#parts + 1] = zone
+    frame.meta:SetText(table.concat(parts, "  ·  "))
+    frame.meta:SetPoint("LEFT", frame, "TOPLEFT", TEXT_LEFT + 1, -top - META_HEIGHT / 2)
+    frame.meta:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING - BOX_ROOM)
+    frame.view:SetPoint("CENTER", frame, "TOPRIGHT", x, -top - META_HEIGHT / 2)
+    return top + META_HEIGHT
+end
+
+---@param state GFGuideState
+---@param timers GFTimer[]
+function StepWindow.Draw(state, timers)
+    local frame, used, ruled = StepWindow.frame, 0, 0
+    local width, view = Settings.Get("trackerWidth"), Settings.Get("trackerView")
+    local isUltra, hasSteps = view == "ultra", state.total > 0
+    local hasStrip = #timers > 0 or ns.Wait.Text() ~= nil
+    local top = isUltra and (hasStrip and 1 or SMALL_TOP) or hasSteps and HEADER or TITLE_HEIGHT
+    frame:SetWidth(width)
+    StepWindow.DrawHeader(state, isUltra)
+
+    ---@param line Texture|table
+    local function place(line)
+        line:SetSize(width - 2, 1)
+        line:SetPoint("TOPLEFT", 1, -top)
+        top = top + 1
+    end
+
+    --- Hairline across the window; what follows begins below it.
+    local function rule()
+        ruled = ruled + 1
+        place(frame.rules[ruled])
+    end
+
+    local hasHead = not isUltra and (hasSteps or state.problem ~= nil)
+    frame.headRule:SetShown(hasHead)
+    if hasHead then
+        place(frame.headRule)
+    end
+    top = StepWindow.PlaceOrigin(not isUltra and hasSteps and ns.Routes.OriginName(Sources.GetActive()) or nil, top)
+    -- What runs right now comes first, as a strip from edge to edge.
+    top = StepWindow.PlaceWait(StepWindow.PlaceTimers(timers, top))
+    top = top + (isUltra and hasStrip and SMALL_TOP or 0)
+    local bodyTop, more = top, 0
+
+    ---@param text string
+    ---@param role GFTextRole
+    ---@param color GFColor
+    ---@param icon string|nil  Media name, "" for its room without a sign
+    ---@param iconColor GFColor|nil
+    ---@param box "box"|"box-on"|nil  to tick off
+    ---@return Button|table
+    local function add(text, role, color, icon, iconColor, box)
+        used = used + 1
+        local row = StepWindow.GetRow(used)
+        row.line, row.onClick, row.tip, row.about = nil, nil, nil, nil
+        Theme.StyleText(row.text, role, color)
+        -- Sign and box stand at the middle of the first line, whatever the size of the text.
+        Theme.StyleText(frame.ruler, role, color)
+        frame.ruler:SetText("Ag")
+        local lineHeight = frame.ruler:GetStringHeight()
+        local firstLine = math.max(ICON, lineHeight)
+        local middle = LINE_GAP / 2 + firstLine / 2
+        local left = icon and TEXT_LEFT or PADDING
+        row.text:ClearAllPoints()
+        row.text:SetPoint("TOPLEFT", left, -middle + lineHeight / 2)
+        row.text:SetWidth(width - left - PADDING - BOX_ROOM)
+        row.text:SetText(text)
+        local hasIcon = icon ~= nil and icon ~= ""
+        row.icon:SetShown(hasIcon)
+        if hasIcon then
+            row.icon:SetTexture(Theme.Media(icon))
+            row.icon:SetVertexColor(unpack(iconColor or Theme.guide.muted))
+        end
+        row.icon:SetPoint("CENTER", row, "TOPLEFT", PADDING + ICON / 2, -middle)
+        row.box:SetShown(box ~= nil)
+        row.box:SetPoint("CENTER", row, "TOPRIGHT", -PADDING - BOX / 2, -middle)
+        if box then
+            row.box:SetTexture(Theme.Media(box))
+            row.box:SetVertexColor(unpack(box == "box-on" and Theme.guide.done or Theme.guide.muted))
+        end
+        local height = math.ceil(row.text:GetStringHeight() + firstLine - lineHeight) + LINE_GAP
+        row:ClearAllPoints()
+        row.top = top
+        row:SetPoint("TOPLEFT", 1, -top)
+        row:SetSize(width - 2, height)
+        row:Show()
+        top = top + height
+        return row
+    end
+
+    if state.problem then
+        top = top + (isUltra and 0 or GAP)
+        local row = add(state.problem, "body", Theme.kinds.accept, "compass", Theme.kinds.accept)
+        row.onClick = state.Repair
+        top = top + (isUltra and 0 or GAP)
+    end
+    frame.meta:SetShown(isUltra and hasSteps)
+    if isUltra then
+        for _, part in ipairs({ frame.placeIcon, frame.placeName, frame.placeNote }) do
+            part:Hide()
+        end
+        more = StepWindow.DrawTask(add, state)
+    else
+        if hasSteps then
+            if state.problem then
+                rule()
+            end
+            top = StepWindow.DrawPlace(state, top + PADDING - 2)
+        else
+            StepWindow.DrawPlace(state, top)
+        end
+        StepWindow.AddSteps(add, state, true)
+        top = top + (hasSteps and GAP or 0)
+        if StepWindow.AddSteps(add, state, false) then
+            top = top + GAP
+        end
+        if #state.following > 0 then
+            rule()
+            top = top + GAP
+            add(L.COMING_UP, "small", Theme.guide.muted)
+            for _, text in ipairs(state.following) do
+                add(Theme.WithoutColors(text), "note", Theme.guide.text, "dot-small")
+            end
+            top = top + GAP / 2
+        end
+    end
+    for i = used + 1, #StepWindow.rows do
+        StepWindow.rows[i]:Hide()
+    end
+    for i, line in ipairs(frame.rules) do
+        line:SetShown(i <= ruled)
+    end
+
+    -- Everything below the body keeps its place; if it gets too high the list gives way first.
+    local below = isUltra and SMALL_TOP + (hasSteps and META_HEIGHT or 0) or hasSteps and FOOTER + 1 or 0
+    local list, body = view == "full" and hasSteps and Settings.Get("trackerList") or 0, top - bodyTop
+    if Settings.Get("trackerLimit") then
+        local over = math.max(0, top + list + below - Settings.Get("trackerMax"))
+        local less = math.min(over, math.max(0, list - LIST_MIN))
+        list = list - less
+        body = math.max(math.min(BODY_MIN, body), body - (over - less))
+    end
+    StepWindow.listHeight = list
+    StepWindow.PlaceBody(state, bodyTop, body, top - bodyTop)
+
+    top = bodyTop + body
+    if isUltra then
+        top = StepWindow.DrawMeta(state, more, top) + SMALL_TOP
+    elseif hasSteps then
+        StepWindow.list.frame:SetPoint("TOPLEFT", 1, -top)
+        top = top + list
+        place(frame.footRule)
+        top = top + FOOTER
+    end
+    frame.footRule:SetShown(hasSteps and not isUltra)
+    StepWindow.DrawProgress(state, isUltra)
+    frame:SetHeight(top)
+    ns.GuideTabs.Draw(not isUltra, Settings.Get("trackerAlpha") / 100)
+end
+
+--- Cuts what the steps say to the given height. A new step is shown from its beginning.
+---@param state GFGuideState
+---@param top number
+---@param height number   in sight
+---@param content number  height of everything
+function StepWindow.PlaceBody(state, top, height, content)
+    local frame = StepWindow.frame
+    local key = state.name .. "\n" .. state.step
+    local offset = key == StepWindow.scrollKey and StepWindow.scroll or 0
+    StepWindow.scrollKey, StepWindow.bodyTop = key, top
+    StepWindow.range = math.max(0, content - height)
+    frame.body:SetPoint("TOPLEFT", 0, -top)
+    frame.body:SetSize(Settings.Get("trackerWidth"), math.max(1, height))
+    frame.content:SetSize(Settings.Get("trackerWidth"), math.max(1, top + content))
+    -- Without anything to scroll the wheel stays with the game.
+    frame.body:EnableMouseWheel(StepWindow.range > 0)
+    StepWindow.ScrollTo(offset)
+end
+
+---@param offset number
+function StepWindow.ScrollTo(offset)
+    local frame = StepWindow.frame
+    offset = math.max(0, math.min(StepWindow.range, offset))
+    StepWindow.scroll = offset
+    local height = frame.body:GetHeight()
+    frame.content:SetPoint("TOPLEFT", 0, StepWindow.bodyTop + offset)
+    StepWindow.scrollBar:Place(0, height, height + StepWindow.range, offset)
+    -- What is cut off must not take clicks meant for header and footer.
+    local first = StepWindow.bodyTop + offset
+    for _, row in ipairs(StepWindow.rows) do
+        if row:IsShown() then
+            local above = math.max(0, first - row.top)
+            local under = math.max(0, row.top + row:GetHeight() - first - height)
+            local isInSight = above + under < row:GetHeight()
+            row:EnableMouse(isInSight)
+            row:SetHitRectInsets(0, 0, isInSight and above or 0, isInSight and under or 0)
+        end
+    end
+end
+
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil): table
+---@param state GFGuideState
+---@param isMain boolean  the current step, or those that run alongside
+---@return boolean hasAny
+function StepWindow.AddSteps(add, state, isMain)
+    local hasAny = false
+    for _, step in ipairs(state.steps) do
+        for _, line in ipairs((step.isMain == true) == isMain and step.lines or {}) do
+            if not line.isDone or Settings.Get("trackerDone") then
+                if not isMain and not hasAny then
+                    add(L.ALONGSIDE, "small", Theme.guide.muted, "")
+                end
+                hasAny = true
+                StepWindow.AddLine(add, step, line)
+            end
+        end
+    end
+    return hasAny
+end
+
+---@type { name: string, step: number, total: number, done: number, open: GFNodeKind|nil }|nil
+local progress
+---@type table<string, boolean>  tasks to tick off, and whether they were done
+local finished = {}
+
+--- A sound for whatever was finished, but not for jumping around in the guide.
+---@param state GFGuideState
+---@return boolean isNewStep
+function StepWindow.PlayProgress(state)
+    local done = 0
+    ---@type GFNodeKind|nil  what the first open task asks for
+    local open
+    for _, step in ipairs(state.steps) do
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            done = done + (line.isDone and line.Toggle and 1 or 0)
+            if not line.isDone and not line.isHint then
+                open = open or line.sign and line.sign.kind
+            end
+        end
+    end
+    local last = progress
+    progress = { name = state.name, step = state.step, total = state.total, done = done, open = open }
+    if not last then
+        return false
+    elseif last.name ~= state.name then
+        -- The guide addon goes on to the next guide by itself after the last step.
+        if last.total > 1 and last.step >= last.total - 1 then
+            Settings.PlaySound("finished")
+        end
+        return true
+    end
+    -- Quests have their own sounds, everything else shares those of tasks and steps.
+    local quest = (last.open == "accept" or last.open == "turnin") and last.open or nil
+    local ahead = state.step - last.step
+    if ahead > 0 and ahead <= FINISHED_AT_ONCE then
+        Settings.PlaySound(quest or "step")
+    elseif ahead < 0 and -ahead <= FINISHED_AT_ONCE or ahead == 0 and done < last.done then
+        Settings.PlaySound("back")
+    elseif ahead == 0 and done > last.done then
+        Settings.PlaySound(quest or "task")
+    end
+    return ahead ~= 0
+end
+
+--- Lights up what was just finished, and lets a new step appear softly.
+---@param state GFGuideState
+---@param isNewStep boolean
+function StepWindow.ShowProgress(state, isNewStep)
+    ---@type table<string, boolean>
+    local seen = {}
+    for _, row in ipairs(StepWindow.rows) do
+        local line = row:IsShown() and row.line
+        if isNewStep then
+            ns.Motion.Fade(row, 0, 1, ns.Motion.GROW)
+        end
+        if line and line.Toggle then
+            local key, isDone = state.name .. state.step .. Theme.WithoutColors(line.text):gsub("%d+", "#"), line.isDone == true
+            seen[key] = isDone
+            if isDone and finished[key] == false then
+                ns.Motion.Flash(row.flash, 0.4)
+                ns.Motion.Run(row.box, ns.Motion.GLIDE, function(share)
+                    row.box:SetSize(BOX * (0.5 + share / 2), BOX * (0.5 + share / 2))
+                end)
+            end
+        end
+    end
+    finished = seen
+end
+
+---@param index number
+---@return Frame|table
+function StepWindow.GetBar(index)
+    local bar = StepWindow.bars[index]
+    if not bar then
+        bar = CreateFrame("Frame", nil, StepWindow.frame)
+        bar:SetHeight(TIMER_HEIGHT)
+        bar.wash = Theme.Texture(bar, "BACKGROUND", nil, Theme.guide.accent)
+        bar.wash:SetAllPoints()
+        bar.ground = Theme.Texture(bar, "BORDER", nil, Theme.guide.track)
+        bar.ground:SetPoint("BOTTOMLEFT")
+        bar.ground:SetPoint("BOTTOMRIGHT")
+        bar.ground:SetHeight(TIMER_LINE)
+        bar.fill = Theme.Texture(bar, "ARTWORK", nil, Theme.guide.accent)
+        bar.fill:SetPoint("BOTTOMLEFT")
+        bar.fill:SetHeight(TIMER_LINE)
+        bar.icon = Theme.Texture(bar, "ARTWORK", nil, Theme.guide.accent)
+        bar.icon:SetSize(ICON, ICON)
+        bar.icon:SetPoint("CENTER", bar, "LEFT", PADDING + ICON / 2, TIMER_LINE / 2)
+        bar.rest = Theme.Text(bar, "note", Theme.guide.bright)
+        bar.rest:SetPoint("RIGHT", -PADDING, TIMER_LINE / 2)
+        bar.text = Theme.Text(bar, "note", Theme.guide.text)
+        bar.text:SetPoint("LEFT", TEXT_LEFT, TIMER_LINE / 2)
+        bar.text:SetPoint("RIGHT", bar.rest, "LEFT", -GAP, 0)
+        StepWindow.bars[index] = bar
+    end
+    return bar
+end
+
+---@param timers GFTimer[]
+---@param top number
+---@return number top  below the bars
+function StepWindow.PlaceTimers(timers, top)
+    for i, timer in ipairs(timers) do
+        local bar = StepWindow.GetBar(i)
+        bar:SetWidth(Settings.Get("trackerWidth") - 2)
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", 1, -top)
+        bar.icon:SetTexture(Theme.Media(timer.icon or "play"))
+        -- A flight has the colour of its sign and its line on the maps.
+        local color = timer.icon == "flight" and Theme.modes.fly or Theme.guide.accent
+        bar.wash:SetVertexColor(color[1], color[2], color[3], WASH_ALPHA)
+        bar.fill:SetVertexColor(unpack(color))
+        bar.icon:SetVertexColor(unpack(color))
+        bar.text:SetText(timer.text)
+        bar:Show()
+        top = top + TIMER_HEIGHT
+    end
+    for i = #timers + 1, #StepWindow.bars do
+        StepWindow.bars[i]:Hide()
+    end
+    return top
+end
+
+--- Strip that tells which addon the guide comes from.
+---@param name string|nil  without, there is none
+---@param top number
+---@return number top  below it
+function StepWindow.PlaceOrigin(name, top)
+    local strip = StepWindow.origin
+    if not name then
+        if strip then
+            strip:Hide()
+        end
+        return top
+    end
+    if not strip then
+        strip = CreateFrame("Button", nil, StepWindow.frame)
+        StepWindow.origin = strip
+        strip:SetHeight(ORIGIN_HEIGHT)
+        strip.ground = Theme.Texture(strip, "BACKGROUND", nil, Theme.guide.hover)
+        strip.ground:SetAllPoints()
+        strip.icon = Theme.Texture(strip, "ARTWORK", Theme.Media("book"), Theme.guide.accent)
+        strip.icon:SetSize(ICON - 2, ICON - 2)
+        strip.icon:SetPoint("CENTER", strip, "LEFT", PADDING + ICON / 2, 0)
+        strip.text = Theme.Text(strip, "small", Theme.guide.accent)
+        strip.text:SetPoint("LEFT", TEXT_LEFT, 0)
+        strip.text:SetPoint("RIGHT", -PADDING, 0)
+        strip.rule = Theme.Rule(strip, Theme.guide)
+        strip.rule:SetPoint("BOTTOMLEFT")
+        strip.rule:SetPoint("BOTTOMRIGHT")
+        strip:SetScript("OnEnter", function()
+            ns.Tip:SetOwner(strip, "ANCHOR_LEFT")
+            ns.Tip:AddLine(L.ORIGIN:format(strip.name))
+            ns.Tip:AddLine(L.ORIGIN_HINT:format(strip.name))
+            ns.Tip:Show()
+        end)
+        strip:SetScript("OnLeave", function() ns.Tip:Hide() end)
+        strip:SetScript("OnMouseUp", function(_, button) StepWindow.OnMouseUp(button) end)
+        Floating.Forward(strip, StepWindow.frame)
+    end
+    strip.name = name
+    strip.text:SetText(L.ORIGIN:format(name))
+    strip:SetWidth(Settings.Get("trackerWidth") - 2)
+    strip:ClearAllPoints()
+    strip:SetPoint("TOPLEFT", 1, -top)
+    strip:Show()
+    return top + ORIGIN_HEIGHT
+end
+
+--- Strip that tells whom the player waits for. A click goes on without them.
+---@param top number
+---@return number top  below it
+function StepWindow.PlaceWait(top)
+    local text = ns.Wait.Text()
+    local strip = StepWindow.wait
+    if not text then
+        if strip then
+            strip:Hide()
+        end
+        return top
+    end
+    if not strip then
+        strip = CreateFrame("Button", nil, StepWindow.frame)
+        StepWindow.wait = strip
+        strip:SetHeight(TIMER_HEIGHT)
+        strip.ground = Theme.Texture(strip, "BACKGROUND", nil, Theme.guide.timer)
+        strip.ground:SetAllPoints()
+        strip.ground:SetAlpha(WASH_ALPHA)
+        strip.wash = Theme.Texture(strip, "BORDER", Theme.Media("fade"), Theme.guide.hover)
+        strip.wash:SetAllPoints()
+        strip.wash:Hide()
+        strip.icon = Theme.Texture(strip, "ARTWORK", Theme.Media("pause"), Theme.guide.hint)
+        strip.icon:SetSize(ICON, ICON)
+        strip.icon:SetPoint("CENTER", strip, "LEFT", PADDING + ICON / 2, 0)
+        strip.skip = Theme.Text(strip, "note", Theme.guide.accent)
+        strip.skip:SetPoint("RIGHT", -PADDING, 0)
+        strip.skip:SetText(L.WAIT_SKIP)
+        strip.text = Theme.Text(strip, "note", Theme.guide.hint)
+        strip.text:SetPoint("LEFT", TEXT_LEFT, 0)
+        strip.text:SetPoint("RIGHT", strip.skip, "LEFT", -GAP, 0)
+        strip:SetScript("OnEnter", function()
+            ns.Motion.Light(strip.wash, true)
+            ns.Tip:SetOwner(strip, "ANCHOR_LEFT")
+            ns.Tip:AddLine(ns.Wait.Text() or "", unpack(Theme.guide.bright))
+            ns.Tip:AddLine(L.WAIT_HINT, unpack(Theme.guide.text))
+            ns.Tip:Show()
+        end)
+        strip:SetScript("OnLeave", function()
+            ns.Motion.Light(strip.wash, false)
+            ns.Tip:Hide()
+        end)
+        strip:SetScript("OnClick", function()
+            ns.Tip:Hide()
+            ns.Wait.Skip()
+            Settings.PlaySound("switch")
+            StepWindow.Read()
+        end)
+        Floating.Forward(strip, StepWindow.frame)
+    end
+    strip.text:SetText(text)
+    strip:SetWidth(Settings.Get("trackerWidth") - 2)
+    strip:ClearAllPoints()
+    strip:SetPoint("TOPLEFT", 1, -top)
+    strip:Show()
+    return top + TIMER_HEIGHT
+end
+
+---@param timers GFTimer[]
+function StepWindow.UpdateTimers(timers)
+    local now = GetTime()
+    for i, timer in ipairs(timers) do
+        local bar = StepWindow.bars[i]
+        local rest = math.max(0, timer.till - now)
+        local seconds = math.ceil(rest)
+        bar.fill:SetWidth(math.max(1, bar:GetWidth() * (1 - rest / (timer.till - timer.from))))
+        bar.rest:SetText(("%d:%02d"):format(math.floor(seconds / 60), seconds % 60))
+    end
+end
+
+--- Lets counts like "3/8" stand out, in green once they are full.
+---@param text string
+---@return string
+local function withCounts(text)
+    if text:find("|T", 1, true) then
+        return text -- numbers of a picture
+    end
+    return (text:gsub("%f[%d](%d+)/(%d+)%f[%D]", function(done, wanted)
+        return Theme.InColor(done .. "/" .. wanted, done == wanted and Theme.guide.done or Theme.guide.accent)
+    end))
+end
+
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil): table
+---@param step GFActiveStep
+---@param line GFStepLine
+---@return Button|table row
+function StepWindow.AddLine(add, step, line)
+    local role = step.isMain and "body" or "note"
+    local isDone = line.isDone and line.Toggle ~= nil
+    if line.isHint and not isDone then
+        -- Advice belongs to the task above: same edge, but no sign and a calm colour.
+        local row = add(Theme.WithoutColors(line.text), "note", Theme.guide.hint, "")
+        row.line = line
+        return row
+    end
+    local icon, color = "dot-small", Theme.guide.muted
+    if line.sign then
+        local _, signColor = Theme.Sign(line.sign)
+        icon, color = Theme.SignName(line.sign), signColor
+    elseif line.icon then
+        icon, color = line.icon, Theme.guide.accent
+    end
+    if isDone then
+        icon, color = "done", Theme.guide.done
+    end
+    local box = line.Toggle and (isDone and "box-on" or "box") or nil
+    local row = add((isDone and Theme.WithoutColors(line.text) or withCounts(line.text)), role,
+        isDone and Theme.guide.muted or step.isMain and Theme.guide.bright or Theme.guide.text, icon, color, box)
+    row.line = line
+    return row
+end
+
+--- Makes the ground as see-through as the player wants it.
+function StepWindow.ApplyAlpha()
+    local frame = StepWindow.frame
+    local r, g, b = unpack(Theme.guide.background)
+    local alpha = Settings.Get("trackerAlpha") / 100
+    frame:SetBackdropColor(r, g, b, alpha)
+    local edge = Theme.guide.border
+    frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] * alpha)
+    frame.facets:SetAlpha(alpha)
+    frame.border:SetAlpha(alpha)
+    StepWindow.list.ground:SetAlpha(alpha * StepWindow.list.ground.strength)
+end
+
+--- Applies the settings, also to the guide addon's own windows.
+function StepWindow.Refresh()
+    local frame = StepWindow.frame
+    if not frame then
+        return
+    end
+    StepWindow.ApplyAlpha()
+    Floating.Scale(frame)
+    StepWindow.Read()
+    StepWindow.TidyUp()
+end
+
+--- Two windows with the same steps, or two arrows, only get in each other's way.
+function StepWindow.TidyUp()
+    local usesOtherArrow = Settings.Get("otherArrow")
+    if not usesOtherArrow then
+        StepWindow.isArrowAwake = false
+    end
+    for _, source in ipairs(Sources.Available()) do
+        -- Only once, so the player can still hide it with the other addon's own option.
+        if usesOtherArrow and not StepWindow.isArrowAwake then
+            StepWindow.isArrowAwake = source.WakeArrow()
+        end
+        source.SetVisible(not Settings.Get("tracker") or Settings.Get("otherWindow"),
+            not Settings.Get("arrow") or Settings.Get("otherArrow"),
+            not Settings.Get("buttons") or Settings.Get("otherButtons"),
+            not Settings.Get("worldRoute") or Settings.Get("otherPins"),
+            not Settings.Get("minimapRoute") or Settings.Get("otherPins"))
+    end
+end
+Settings.OnChange(StepWindow.Refresh)

@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.zip
+.vscode/
+.idea/
+# Internal notes
+UX-REVIEW.md
