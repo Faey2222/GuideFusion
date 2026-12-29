@@ -21,17 +21,18 @@ RXPNS.IsQuestTurnedIn = function(id) return DONE[id] end
 RXPNS.IsQuestComplete = function() return false end
 
 local CLASS_IDS, RACE_IDS = { WARRIOR = 1, SHAMAN = 7, WARLOCK = 9 }, { Orc = 2, Tauren = 6 }
-local ann = { name = "Ann", faction = "Horde", race = "Orc", class = "WARRIOR", level = 17, done = {}, log = {}, hidden = {} }
-local bob = { name = "Bob", faction = "Horde", race = "Tauren", class = "SHAMAN", level = 15, done = {}, log = {}, hidden = {} }
+local ann = { name = "Ann", surname = "Thorn", faction = "Horde", race = "Orc", class = "WARRIOR", level = 17, done = {}, log = {}, hidden = {} }
+local bob = { name = "Bob", surname = "Vale", faction = "Horde", race = "Tauren", class = "SHAMAN", level = 15, done = {}, log = {}, hidden = {} }
 local me, other
 function UnitClass(unit) local p = unit == "party1" and other or me return p.class, p.class, CLASS_IDS[p.class] end
 function UnitRace(unit) local p = unit == "party1" and other or me return p.race, p.race, RACE_IDS[p.race] end
 function UnitLevel(unit) return (unit == "party1" and other or me).level end
-function UnitName(unit) return (unit == "party1" and other or me).name end
+-- as in WoW Forever: no realm, the surname where other versions give it
+function UnitName(unit) local p = unit == "party1" and other or me return p.name, p.surname end
 function UnitGUID(unit) return "Player-" .. (unit == "party1" and other or me).name end
 function UnitExists(unit) return unit == "player" or unit == "party1" and IsInGroup() end
 function UnitIsConnected() return true end
-function GetNormalizedRealmName() return "Test" end
+function GetNormalizedRealmName() return "" end
 local inGroup = true
 function IsInGroup(category) return category == nil and inGroup end
 function GetNumGroupMembers() return inGroup and 2 or 0 end
@@ -42,7 +43,7 @@ local refuse = 0
 C_ChatInfo = { RegisterAddonMessagePrefix = function() return 0 end, SendAddonMessage = function(prefix, text, channel)
     assert(channel == "PARTY" and #prefix <= 16 and #text <= 255 and not text:find("%z"), "bad message")
     if refuse > 0 then refuse = refuse - 1 return 3 end
-    wire[#wire + 1] = { from = me.name .. "-Test", text = text } bytes, longest = bytes + #text, math.max(longest, #text) return 0
+    wire[#wire + 1] = { from = me.name .. " " .. me.surname, text = text } bytes, longest = bytes + #text, math.max(longest, #text) return 0
 end }
 local all
 ann.gf, bob.gf = GF1, GF2
@@ -76,6 +77,25 @@ end
 
 be(ann) P.ReadRoster() be(bob) P.ReadRoster()
 be(ann) assert(#P.members == 1 and P.members[1].shown == "Bob" and not P.members[1].hasAddon and P.Team() == nil and P.LowestLevel() == 15)
+do -- whatever form the game gives a sender's name
+    local bobs = P.members[1] assert(bobs.name == "Bob Vale")
+    for _, sender in ipairs({ "Bob Vale", "Bob Vale-Somewhere", "Bob", "Bob-Vale", "Bob-Somewhere" }) do assert(P.MemberOf(sender) == bobs, sender) end
+    for _, sender in ipairs({ "Ann Thorn", "Ann", "Eve Moor", "" }) do assert(P.MemberOf(sender) == nil, sender) end
+    -- two with the same first name are only told apart by the surname
+    P.members[2] = { name = "Bob Moor", shown = "Bob" }
+    assert(P.MemberOf("Bob Moor") == P.members[2] and P.MemberOf("Bob Vale") == bobs and P.MemberOf("Bob") == nil)
+    P.members[2] = nil
+    -- a namesake of the player is not taken for the player
+    bobs.name, bobs.shown = "Ann Moor", "Ann"
+    assert(P.MemberOf("Ann Moor") == bobs and P.MemberOf("Ann Thorn") == nil and P.MemberOf("Ann") == nil)
+    bobs.name, bobs.shown = "Bob Vale", "Bob"
+end
+do -- a greeting got lost: it is repeated, but not forever
+    now = now + 11 P.GreetAgain() RunTimers() assert(#wire == 1 and wire[1].text:find("^H"))
+    P.GreetAgain() RunTimers() assert(#wire == 1)
+    for _ = 1, 50 do now = now + 400 P.GreetAgain() RunTimers() end
+    assert(#wire == 5, #wire) wire = {}
+end
 P.OnEvent("PLAYER_ENTERING_WORLD") talk()
 be(bob) assert(P.members[1].hasAddon and P.members[1].hasData and P.members[1].level == 17) talk()
 be(ann) assert(P.members[1].hasAddon)
@@ -181,15 +201,32 @@ do
     assert(T.Open(second)) RXPNS.SaveGuideProgress(RXPNS.currentGuide, 7) SW.Read()
     list, active = T.List() assert(#list == 2 and active == 2 and source.GetActive().id == second.id and GT.buttons[2]:IsShown() and GT.buttons[2].line:IsShown() and not GT.buttons[1].line:IsShown())
     -- on the other side where the screen ends
-    do local get = SW.frame.GetLeft SW.frame.GetLeft = function() return 5 end SW.Read() assert(GT.isRight) SW.frame.GetLeft = function() return 500 end SW.Read() assert(not GT.isRight) SW.frame.GetLeft = get end
+    do local get = SW.frame.GetLeft SW.frame.GetLeft = function() return 5 end SW.Read() assert(GT.side == "RIGHT") SW.frame.GetLeft = function() return 500 end SW.Read() assert(GT.side == "LEFT") SW.frame.GetLeft = get end
     GT.buttons[1].scripts.OnClick(GT.buttons[1], "LeftButton") assert(source.GetActive().id == first.id and select(2, T.List()) == 1)
     assert(T.Open(second)) assert(#T.List() == 2 and select(2, source.GetActive()) == 7, "opened twice or lost its step")
     -- the guide addon goes on by itself: the tab goes with it
     local third for _, ref in ipairs(source.GetGuides()) do if ref.id ~= first.id and ref.id ~= second.id and A.Print(ref) then third = ref break end end
     source.Activate(third) T.Sync() list, active = T.List() assert(#list == 2 and active == 2 and list[2].id == third.id)
     MOCK_COMBAT = true local ok, err = T.Select(1) assert(not ok and err == GF.L.IN_COMBAT and select(2, T.List()) == 2) MOCK_COMBAT = false
-    assert(#GT.Rows() == 5) GF.Settings.Set("trackerView", "ultra") SW.Read() assert(not GT.frame:IsShown()) GF.Settings.Set("trackerView", "compact")
+    assert(#GT.Rows() == 5) GF.Settings.Set("trackerView", "ultra") SW.Read()
+    -- the smallest view has them on top, side by side
+    do
+        local one, two, more = GT.buttons[1], GT.buttons[2], GT.add
+        assert(GT.frame:IsShown() and GT.side == "TOP" and GT.Above() > 0 and GT.frame.points[1][1] == "BOTTOMLEFT")
+        assert(one.points[1][5] == two.points[1][5] and two.points[1][4] == one:GetWidth() and more.points[1][4] == 2 * one:GetWidth())
+        assert(GT.shell:GetWidth() == 3 * one:GetWidth() and GT.shell:GetWidth() < SW.frame:GetWidth())
+        local get = SW.frame.GetTop SW.frame.GetTop = function() return UIParent:GetHeight() end SW.Read() assert(GT.side == "BOTTOM" and GT.Above() == 0) SW.frame.GetTop = get SW.Read() assert(GT.side == "TOP")
+    end
+    -- tabs and menu have room beside each other, even five in the narrowest window
+    do
+        local real, wide = T.List, GF.Settings.Get("trackerWidth") local open, now = real()
+        T.List = function() return { open[1], open[2], open[1], open[2], open[1] }, now end GF.Settings.Set("trackerWidth", 220) SW.signature = nil SW.Read()
+        assert(GT.shell:GetWidth() + GT.menu.shell:GetWidth() + 2 * 16 < SW.frame:GetWidth() and GT.flatWidth >= 20)
+        T.List = real GF.Settings.Set("trackerWidth", wide) SW.signature = nil SW.Read()
+    end
+    GF.Settings.Set("trackerView", "compact") assert(not GT.menu:IsShown() and GT.side == "LEFT" and GT.Above() == 0 and GT.buttons[2].points[1][4] == 0)
     assert(T.Close(2)) assert(#T.List() == 1 and source.GetActive().id == first.id and not T.Close(1))
+    GF.Settings.Set("trackerView", "ultra") SW.Read() assert(not GT.frame:IsShown(), "a single tab needs no room") GF.Settings.Set("trackerView", "compact") assert(GT.frame:IsShown())
     local rows = GF.GuideMenu.Rows(true) assert(rows[1].text == GF.L.TAB_NEW_TITLE)
     -- a guide that is gone closes its tab
     assert(T.Open(second)) assert(T.Select(1)) bob.hidden[second.name] = true assert(not T.Select(2) and #T.List() == 1) bob.hidden = {}
@@ -221,7 +258,7 @@ do
     local step, real = RXPNS.currentGuide.steps[12], A.CurrentTasks
     A.CurrentTasks = function() return { task("c", simple), task("a", chained) } end
     assert(GF.Sync.Start()) talk() local mine = GF.Sync
-    be(bob) assert(Y == GF.Sync and Y.leader == "Ann-Test" and #Y.problems == 2 and Y.place.step == 12)
+    be(bob) assert(Y == GF.Sync and Y.leader == "Ann Thorn" and #Y.problems == 2 and Y.place.step == 12)
     local W1 = GF.GroupWindow W1.Create() W1.Read() assert(W1.frame:IsShown())
     local function says(text) for _, line in ipairs(W1.Lines()) do if line.text:find(text, 1, true) then return line end end end
     assert(says(GF.L.SYNC_TITLE:format("Ann")) and says(Y.Describe(Y.problems[1])).onClick and says(GF.L.SYNC_GO))
@@ -263,7 +300,7 @@ do
         at(bob, 19) at(bob, 18) assert(not Wa.Text()) at(bob, 16) assert(not Wa.Text())
         at(bob, 17) A.CurrentTasks = function() return {} end at(bob, 18) at(bob, 19) assert(not Wa.Text() or Wa.Step() == 17)
         at(bob, 14) at(ann, 14) P.Tell() talk() be(bob)
-        W.Receive("Ann-Test", "O1:1:1:3;x") W.Receive("Ann-Test", "O1:1:1:999999;1") W.Receive("Ann-Test", "O1:1:1:4;9") assert(P.members[1].have == 4 and P.members[1].need == 9)
+        W.Receive("Ann Thorn", "O1:1:1:3;x") W.Receive("Ann Thorn", "O1:1:1:999999;1") W.Receive("Ann Thorn", "O1:1:1:4;9") assert(P.members[1].have == 4 and P.members[1].need == 9)
         LOG[simple] = nil
     end
     -- a quest one has and the other lacks
@@ -283,11 +320,11 @@ do
     -- no words of the guide on the way
     assert(not text:find(common.name, 1, true))
     RXPNS.SetStep = realStep be(ann) A.CurrentTasks = real mine.Stop() talk() be(bob) assert(not Y.leader and not says(GF.L.SYNC_GO))
-    W.Receive("Ann-Test", "G1:1:1:%%%") W.Receive("Ann-Test", "G1:1:1:;;;;") W.Receive("Ann-Test", "N1:1:1:" .. ("q1,"):rep(60)) assert(#P.members[1].problems <= 5)
+    W.Receive("Ann Thorn", "G1:1:1:%%%") W.Receive("Ann Thorn", "G1:1:1:;;;;") W.Receive("Ann Thorn", "N1:1:1:" .. ("q1,"):rep(60)) assert(#P.members[1].problems <= 5)
 end
 be(ann)
 -- a stranger, or somebody who keeps to themselves
-W.Receive("Eve-Test", "H1:1:1:1;60;1;0") assert(#P.members == 1) W.Receive("Bob-Test", "Z1:1:1:") W.Receive("Bob-Test", "R1:9999:3:x") W.Receive("Bob-Test", "S1:1:1:%%%")
+W.Receive("Eve Moor", "H1:1:1:1;60;1;0") assert(#P.members == 1) W.Receive("Bob Vale", "Z1:1:1:") W.Receive("Bob Vale", "R1:9999:3:x") W.Receive("Bob Vale", "S1:1:1:%%%")
 GF.Settings.Set("partyShare", false) P.Tell() talk() be(bob) assert(P.members[1].place == nil) GF.Settings.Set("partyShare", true)
 -- the weakest decides what is still worth it
 be(ann) assert(R.LowestLevel() == 15) inGroup = false P.OnEvent("GROUP_ROSTER_UPDATE") assert(R.LowestLevel() == nil and #P.members == 0) inGroup = true

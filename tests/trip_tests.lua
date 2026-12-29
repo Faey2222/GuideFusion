@@ -55,6 +55,7 @@ W:SetCompact(true)
 assert(frame:GetWidth() < width and not W.list.frame:IsShown() and GuideFusionDB.isCompact)
 assert(math.abs(frame:GetLeft() + frame:GetWidth() - mapLeft) < 0.01, "the map jumps")
 W:ToggleSettings()
+assert(GF.VERSION ~= "?" and W.version:IsVisible() and W.version.text == GF.L.VERSION:format(GF.VERSION))
 assert(not GuideFusionDB.isCompact and W.mode == "settings" and frame:GetWidth() == width and W.sideFrame:IsShown())
 -- every page opens, every setting has texts, a control and a way back
 assert(W.settings.frame:IsShown() and W.pageTitle:IsShown() and not W.title:IsShown())
@@ -86,7 +87,7 @@ assert(S.Obstacle(settingOf("trackerList")) == nil and S.Obstacle(settingOf("tra
 S.Set("tracker", false) assert(S.Obstacle(settingOf("trackerList")) == "tracker") S.Set("tracker", true)
 -- one way back, in the place of the tabs
 assert(W.modeTabs.buttons.settings.isSelected and not W.backButton:IsShown() and not W.card:IsShown() and not W.canvas.frame:IsShown())
-W:ToggleSettings() assert(W.mode ~= "settings" and not W.settings.frame:IsShown() and W.title:IsShown())
+W:ToggleSettings() assert(W.mode ~= "settings" and not W.version:IsVisible() and not W.settings.frame:IsShown() and W.title:IsShown())
 assert(not W.modeTabs.buttons.settings.isSelected and W.card:IsShown() and W.slider:IsShown() and W.canvas.frame:IsShown())
 
 -- the way ahead
@@ -390,18 +391,47 @@ S.Set("trackerView", "compact") assert(not list.frame:IsShown() and SW.frame:Get
 local compactHeight = SW.frame:GetHeight()
 S.Set("trackerView", "ultra")
 assert(SW.frame:GetHeight() < compactHeight and not SW.frame.name:IsShown() and shownRows(SW.rows) <= 2 and SW.frame.meta:GetText():find(STEP .. " / ", 1, true) and not SW.frame.view:IsShown())
-MOCK_OVER = true SW.Read() assert(SW.frame.view:IsShown()) MOCK_OVER = false
--- the smallest view: sign, text and box at one height, the button below the box and free of the rows
+-- its menu stands on top at the right, also with a single guide
 do
-    local V, rowsEnd = SW.frame.view, 0
+    local GT, menu = GF.GuideTabs, GF.GuideTabs.menu
+    assert(menu:IsShown() and not GT.frame:IsShown() and GT.side == "TOP" and GT.Above() > 0)
+    assert(menu.points[1][1] == "BOTTOMRIGHT" and menu.points[1][3] == "TOPRIGHT" and menu.shell.points[1][1] == "TOPRIGHT")
+    local show, asked = SW.ShowMenu, false SW.ShowMenu = function() asked = true end menu.button:Click() assert(asked) SW.ShowMenu = show
+end
+-- the smallest view: sign, text and box at one height
+do
+    local rowsEnd = 0
     for _, r in ipairs(SW.rows) do if r.shown then
         local icon, box = r.icon.points[1], r.box.points[1]
         assert(icon[1] == "CENTER" and box[1] == "CENTER" and icon[5] == box[5], "sign and box at different heights")
         assert(math.abs(r.text.points[1][5] - icon[5] - SW.frame.ruler:GetStringHeight() / 2) < 1, "text beside the middle")
         rowsEnd = math.max(rowsEnd, -r.points[1][5] + r:GetHeight())
-        assert(r.points[1][4] + r:GetWidth() + box[4] == SW.frame:GetWidth() + V.points[1][4], "button and box in different columns")
     end end
-    assert(-V.points[1][5] - V:GetHeight() / 2 >= rowsEnd and V.points[1][5] == SW.frame.meta.points[1][5])
+    assert(-SW.frame.meta.points[1][5] > rowsEnd)
+end
+-- minimized: the title is left and the arrow is gone, also RestedXP's
+do
+    local F, A = SW.frame, GF.Arrow
+    for _, view in ipairs({ "full", "compact", "ultra" }) do
+        S.Set("trackerView", view) local height = F:GetHeight() A.Update(true) assert(A.frame:IsShown())
+        SW.SetSmall(true) A.Update(true)
+        assert(F:IsShown() and F:GetHeight() < 40 and not A.frame:IsShown() and F.name:IsShown() and F.small:IsShown() and F.small.icon:IsShown(), view)
+        for _, part in ipairs({ F.body, F.back, F.place, F.bar, F.share, F.meta, F.headRule, F.footRule, list.frame, GF.GuideTabs.frame }) do assert(not part:IsShown(), view) end
+        assert(shownRows(SW.bars) == 0)
+        -- minimize, menu, window: from left to right, also while minimized
+        assert(F.view:IsShown() and F.open:IsShown() and F.open.points[1][1] == "TOPRIGHT" and F.view.points[1][2] == F.open and F.small.points[1][2] == F.view and not GF.GuideTabs.menu:IsShown())
+        S.Set("otherArrow", true) assert(RXPNS.arrowFrame:GetParent() ~= UIParent) S.Set("otherArrow", false)
+        F.pick:Click() A.Update(true)
+        assert(not SW.isSmall and F:GetHeight() == height and A.frame:IsShown() and F.body:IsShown() and F.small:IsShown() == (view ~= "ultra"), view)
+    end
+    -- a dungeon minimizes it by itself; opened there it stays open until the next one
+    MOCK_INSIDE = "party" SW.Read() assert(SW.isSmall) F.small:Click() assert(not SW.isSmall) SW.Read() assert(not SW.isSmall)
+    MOCK_INSIDE = nil SW.Read() assert(not SW.isSmall) MOCK_INSIDE = "raid" SW.Read() assert(SW.isSmall)
+    MOCK_INSIDE = "pvp" SW.Read() assert(not SW.isSmall) MOCK_INSIDE = "party" S.Set("trackerDungeon", false) assert(not SW.isSmall) S.Set("trackerDungeon", true) assert(SW.isSmall)
+    -- without the window nothing brings the arrow back, so it stays
+    S.Set("tracker", false) A.Update(true) assert(A.frame:IsShown()) S.Set("tracker", true) assert(SW.isSmall)
+    MOCK_INSIDE = nil SW.SetSmall(true) MOCK_INSIDE = "party" SW.Read() SW.SetSmall(false) assert(not SW.isSmall) MOCK_INSIDE = nil SW.Read() assert(SW.isSmall, "not as it was before") SW.SetSmall(false)
+    S.Set("trackerView", "ultra")
 end
 SW.frame.scripts.OnMouseUp(SW.frame, "RightButton")
 -- menus: lines between the groups, others open beside a row when the mouse rests on it

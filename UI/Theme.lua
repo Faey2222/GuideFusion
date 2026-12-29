@@ -448,6 +448,7 @@ function Theme.Facets(parent, height, share, colors)
     facets:SetAllPoints(light)
     return {
         SetPoint = function(_, ...) light:SetPoint(...) end,
+        SetHeight = function(_, value) light:SetHeight(value) end,
         SetShown = function(_, isShown)
             light:SetShown(isShown)
             facets:SetShown(isShown)

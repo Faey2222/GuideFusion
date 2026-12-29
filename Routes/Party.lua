@@ -16,7 +16,7 @@ ns.Party = Party
 
 ---@class GFPartyMember
 ---@field unit string
----@field name string        with realm
+---@field name string        with surname
 ---@field shown string
 ---@field level number
 ---@field class string       "MAGE"
@@ -52,6 +52,9 @@ local PROTOCOL = 1
 local PRINT_LENGTH = 10
 local GREET_SECONDS, TICK_SECONDS, ASK_SECONDS, TELL_SECONDS = 1.5, 1, 30, 8
 local MAX_UNITS = 4
+-- Seconds until those who did not answer are asked again. A greeting can get lost, for example
+-- in a long fight or while somebody is still loading.
+local GREET_AGAIN = { 10, 30, 60, 120, 300 }
 local BUILD_MILLISECONDS = 9
 
 ---@type table<string, GFPartyMember>  also those who are offline for a moment
@@ -73,31 +76,55 @@ function Party.Changed()
     end
 end
 
+--- Characters of WoW Forever have a surname. The game gives it where other versions give the
+--- realm, and names whoever sends a message "Name Surname", or "Name-Realm" elsewhere.
 ---@param unit string
 ---@return string|nil full
 ---@return string|nil short
 local function nameOf(unit)
-    local name, realm = UnitName(unit)
-    name, realm = ns.Plain(name), ns.Plain(realm)
-    if type(name) ~= "string" then
+    local name, second = UnitName(unit)
+    name, second = ns.Plain(name), ns.Plain(second)
+    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
         return nil, nil
     end
-    realm = type(realm) == "string" and realm ~= "" and realm or GetNormalizedRealmName()
-    return name .. "-" .. tostring(realm), name
+    -- The player's own name may come complete.
+    local full = type(second) == "string" and second ~= "" and name .. " " .. second or name
+    return full, name:match("^[^%s%-]+") or name
 end
 
+--- Whoever is in the group and sent a message. Only the group can write there, so a first name
+--- that nobody else has is enough if the game leaves out the rest.
 ---@param sender string
 ---@return GFPartyMember|nil
 function Party.MemberOf(sender)
-    if not sender:find("-", 1, true) then
-        sender = sender .. "-" .. tostring(GetNormalizedRealmName())
+    local bare = sender:match("^[^%-]+") or sender
+    ---@param full string|nil
+    ---@return boolean
+    local function isSender(full)
+        return full ~= nil and (full == sender or full == bare or full == sender:gsub("%-", " "))
     end
     for _, member in ipairs(Party.members) do
-        if member.name == sender then
+        if isSender(member.name) then
             return member
         end
     end
-    return nil
+    -- The game also returns what the player sent.
+    local own, ownShort = nameOf("player")
+    local first = bare:match("^%S+")
+    if isSender(own) or first == ownShort then
+        return nil
+    end
+    ---@type GFPartyMember|nil
+    local found
+    for _, member in ipairs(Party.members) do
+        if member.shown == first then
+            if found then
+                return nil
+            end
+            found = member
+        end
+    end
+    return found
 end
 
 --- Reads who is in the group.
@@ -159,10 +186,26 @@ end
 
 ---@type string|nil, string|nil  progress as last sent
 local told, toldCount
+local tries, greetAt = 0, 0
+
+--- Asks once more while somebody seems to be without GuideFusion.
+function Party.GreetAgain()
+    local wait = GREET_AGAIN[tries + 1]
+    if not wait or GetTime() - greetAt < wait then
+        return
+    end
+    for _, member in ipairs(Party.members) do
+        if not member.hasAddon then
+            tries, greetAt = tries + 1, GetTime()
+            greet(true)
+            return
+        end
+    end
+end
 
 Wire.On("H", function(sender, text)
     local member = Party.MemberOf(sender)
-    local protocol, level, data, wants = text:match("^(%d+);(%d+);(%d);(%d)$")
+    local protocol, level, data, wants = text:match("^(%d+);(%d+);(%d);(%d)")
     if not member or tonumber(protocol) ~= PROTOCOL then
         return
     end
@@ -566,6 +609,7 @@ events:SetScript("OnUpdate", function(_, elapsed)
         clock = 0
         if #Party.members > 0 then
             Party.Tell()
+            Party.GreetAgain()
         end
     end
 end)
@@ -585,16 +629,20 @@ function Party.OnEvent(event, unit)
         end
         return
     end
+    if event == "UNIT_NAME_UPDATE" and not (type(unit) == "string" and unit:match("^party%d$")) then
+        return
+    end
     local hasNew = Party.ReadRoster()
     if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
         isGreetPending = true
         C_Timer.After(GREET_SECONDS, function()
             isGreetPending, told, toldCount = false, nil, nil
+            tries, greetAt = 0, GetTime()
             greet(true)
         end)
     end
 end
-for _, event in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "UNIT_LEVEL" }) do
+for _, event in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "UNIT_LEVEL", "UNIT_NAME_UPDATE" }) do
     events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function(_, event, unit) Party.OnEvent(event, unit) end)

@@ -188,7 +188,7 @@ function Arrow.Update(withText, elapsed)
     local goal = Settings.Get("arrow") and not isReplaced() and (riding or Trip.Waypoint())
     local player = goal and Trip.PlayerPoint()
     local facing = player and ns.Plain(GetPlayerFacing())
-    local isHidden = not (goal and player and facing) or Settings.Get("arrowCombat") and InCombatLockdown()
+    local isHidden = not (goal and player and facing) or ns.StepWindow.isSmall or Settings.Get("arrowCombat") and InCombatLockdown()
     if isHidden then
         frame:Hide()
         shownWay, shownFacing = nil, nil

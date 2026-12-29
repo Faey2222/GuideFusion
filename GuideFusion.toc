@@ -2,7 +2,7 @@
 ## Title: GuideFusion
 ## Notes: See the journey of your leveling guides: animated route map with zones, travel and dungeons.
 ## Notes-deDE: Zeigt die Reise deiner Leveling-Guides: animierte Routenkarte mit Zonen, Reisewegen und Dungeons.
-## Version: 0.31.0-alpha
+## Version: 0.31.1-alpha
 ## X-License: GPL-3.0-only
 ## X-Website: https://github.com/Faey2222/GuideFusion
 ## IconTexture: Interface\AddOns\GuideFusion\Media\emblem

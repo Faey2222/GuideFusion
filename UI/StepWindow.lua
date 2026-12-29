@@ -15,7 +15,9 @@ local Floating = ns.Floating
 ---@field bodyTop number     where it begins in the window
 ---@field scrollKey string|nil  guide and step it belongs to
 ---@field listHeight number  of the step list, smaller than set if the window gets too high
-local StepWindow = {}
+---@field isSmall boolean     only the title is left, and the arrow is gone
+---@field isOpenInside boolean|nil  the player wants to see it in this dungeon
+local StepWindow = { isSmall = false }
 ns.StepWindow = StepWindow
 
 local READ_SECONDS = 0.25
@@ -34,8 +36,7 @@ local SMALL_TOP, META_HEIGHT = 5, 22
 local FINISHED_AT_ONCE = 3
 -- Sign after the guide's name: it opens a menu.
 local PICK_ICON, PICK_ROOM = 9, 16
--- The rows cover the whole window, so buttons between them have to lie higher.
-local BUTTON_LEVELS = 20
+local HEAD_BUTTONS = 3
 local MAX_RULES = 2
 -- With a limited height: what is left at least of the current step and of the list.
 local BODY_MIN, LIST_MIN = 60, 80
@@ -60,6 +61,39 @@ local function goToStep(direction)
     end
 end
 
+---@return boolean
+local function isInDungeon()
+    local isIn, kind = IsInInstance()
+    return isIn and (kind == "party" or kind == "raid") or false
+end
+
+--- Whether only the title is to be seen. In a dungeon that is a matter of its own, so outside
+--- the window is as the player left it.
+---@return boolean
+local function wantsSmall()
+    if not Settings.Get("tracker") then
+        return false
+    end
+    if not isInDungeon() then
+        StepWindow.isOpenInside = nil
+    elseif Settings.Get("trackerDungeon") then
+        return not StepWindow.isOpenInside
+    end
+    return GuideFusionDB.isTrackerSmall == true
+end
+
+---@param isSmall boolean
+function StepWindow.SetSmall(isSmall)
+    if Settings.Get("trackerDungeon") and isInDungeon() then
+        StepWindow.isOpenInside = not isSmall
+    else
+        GuideFusionDB.isTrackerSmall = isSmall or nil
+    end
+    ns.Tip:Hide()
+    StepWindow.Read()
+    StepWindow.TidyUp()
+end
+
 local WASH_ALPHA = 0.35 -- strips let the window shine through
 
 function StepWindow.Create()
@@ -79,12 +113,22 @@ function StepWindow.Create()
     frame.facets:SetPoint("TOPLEFT", 1, -1)
     frame.facets:SetPoint("TOPRIGHT", -1, -1)
     frame.open = headerButton(frame, "sidebar", L.OPEN_WINDOW, function() ns.MainWindow:OpenStart() end)
+    frame.small = Theme.GlyphButton(frame, BUTTON, "box", function() StepWindow.SetSmall(not StepWindow.isSmall) end, function(tooltip)
+        tooltip:SetText(StepWindow.isSmall and L.RESTORE or L.MINIMIZE)
+        if not StepWindow.isSmall then
+            tooltip:AddLine(L.MINIMIZE_HINT)
+        end
+    end, Theme.guide)
+    frame.small.minus = Theme.Texture(frame.small, "ARTWORK", nil, Theme.guide.text)
+    frame.small.minus:SetSize(10, 2)
+    frame.small.minus:SetPoint("CENTER")
     frame.open:SetPoint("TOPRIGHT", -PADDING + 6, -(TITLE_HEIGHT - BUTTON) / 2)
     frame.view = headerButton(frame, "more", L.MENU, function() StepWindow.ShowMenu() end)
-    frame.view:SetFrameLevel(frame:GetFrameLevel() + BUTTON_LEVELS)
+    frame.view:SetPoint("RIGHT", frame.open, "LEFT", 0, 0)
+    frame.small:SetPoint("RIGHT", frame.view, "LEFT", 0, 0)
     frame.pick = CreateFrame("Button", nil, frame)
     frame.pick:SetPoint("TOPLEFT", 1, -1)
-    frame.pick:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -PADDING - BUTTON * 2, -TITLE_HEIGHT)
+    frame.pick:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -PADDING - BUTTON * HEAD_BUTTONS, -TITLE_HEIGHT)
     frame.name = Theme.Text(frame, "body", Theme.guide.bright)
     frame.badge = Theme.Badge(frame, Theme.guide)
     frame.badge:SetPoint("LEFT", frame, "TOPLEFT", PADDING, -TITLE_HEIGHT / 2)
@@ -94,11 +138,18 @@ function StepWindow.Create()
     frame.pick.icon = Theme.Texture(frame, "ARTWORK", Theme.Media("collapse"), Theme.guide.muted)
     frame.pick.icon:SetSize(PICK_ICON, PICK_ICON)
     frame.pick.icon:SetPoint("LEFT", frame.name, "RIGHT", PICK_ROOM - PICK_ICON, 0)
-    frame.pick:SetScript("OnClick", function() ns.GuideMenu.Show() end)
+    frame.pick:SetScript("OnClick", function()
+        if StepWindow.isSmall then
+            StepWindow.SetSmall(false)
+        else
+            ns.GuideMenu.Show()
+        end
+    end)
+    frame.pick:SetScript("OnMouseUp", function(_, button) StepWindow.OnMouseUp(button) end)
     frame.pick:SetScript("OnEnter", function()
         frame.pick.icon:SetVertexColor(unpack(Theme.guide.accent))
         ns.Tip:SetOwner(frame.pick, "ANCHOR_TOP")
-        ns.Tip:SetText(L.SWITCH_GUIDE)
+        ns.Tip:SetText(StepWindow.isSmall and L.RESTORE or L.SWITCH_GUIDE)
         ns.Tip:Show()
     end)
     frame.pick:SetScript("OnLeave", function()
@@ -198,6 +249,8 @@ function StepWindow.ShowMenu()
         { text = L.SERVICES, icon = "pin", submenu = ns.TargetMenu.Rows },
         { isRule = true },
         { text = L.VIEW, icon = "rows", submenu = viewRows },
+        { text = StepWindow.isSmall and L.RESTORE or L.MINIMIZE, icon = StepWindow.isSmall and "expand" or "collapse",
+            onClick = function() StepWindow.SetSmall(not StepWindow.isSmall) end },
         { text = L.OPEN_WINDOW, icon = "sidebar", onClick = function() ns.MainWindow:OpenStart() end },
     })
 end
@@ -295,6 +348,10 @@ function StepWindow.Read()
         StepWindow.signature = nil
         StepWindow.ApplyAlpha()
     end
+    local isSmall = wantsSmall()
+    if isSmall ~= StepWindow.isSmall then
+        StepWindow.isSmall, StepWindow.signature = isSmall, nil
+    end
     local isWanted = Settings.Get("tracker") and not (Settings.Get("trackerCombat") and InCombatLockdown())
     if not isWanted or #Sources.Available() == 0 then
         StepWindow.signature = nil
@@ -333,22 +390,28 @@ function StepWindow.Read()
     if signature ~= StepWindow.signature then
         StepWindow.signature = signature
         local isNewStep = StepWindow.PlayProgress(state)
-        StepWindow.Draw(state, timers)
-        StepWindow.ShowProgress(state, isNewStep)
+        if isSmall then
+            StepWindow.DrawSmall(state)
+        else
+            StepWindow.Draw(state, timers)
+            StepWindow.ShowProgress(state, isNewStep)
+        end
         -- Only with a guide: the edge that is held then must not be that of an empty window.
         if state.total > 0 then
             Floating.SetGrowth(frame, Settings.Get("trackerGrow") == "growUp")
         end
     end
-    StepWindow.UpdateTimers(timers)
+    if not isSmall then
+        StepWindow.UpdateTimers(timers)
+    end
     ns.GuideTabs.Place()
-    if source and view == "full" and state.total > 0 then
+    if source and not isSmall and view == "full" and state.total > 0 then
         StepWindow.list:Read(source, state.step, Settings.Get("trackerWidth") - 2, StepWindow.listHeight)
     else
         StepWindow.list:Hide()
     end
-    -- One line has no room for buttons, so its only one appears under the mouse.
-    frame.view:SetShown(view ~= "ultra" or frame:IsMouseOver())
+    -- The smallest view has its menu beside the tabs.
+    frame.view:SetShown(isSmall or view ~= "ultra")
     if not frame:IsShown() then
         frame:Show()
         ns.Motion.Fade(frame, 0, 1)
@@ -363,20 +426,39 @@ function StepWindow.DrawHeader(state, isUltra)
     local hasSteps = state.total > 0
     local width = Settings.Get("trackerWidth")
     frame.count:SetText(hasSteps and ("%d / %d"):format(state.step, state.total) or "")
-    for _, part in ipairs({ frame.facets, frame.name, frame.underline, frame.pick, frame.pick.icon, frame.open }) do
+    for _, part in ipairs({ frame.facets, frame.name, frame.underline, frame.pick, frame.pick.icon, frame.open, frame.small }) do
         part:SetShown(not isUltra)
     end
     for _, part in ipairs({ frame.back, frame.count, frame.next, frame.map, frame.place }) do
         part:SetShown(hasSteps and not isUltra)
     end
     -- The sign follows the name directly, so the name is only as wide as it has to be.
-    local room = width - PADDING * 2 - BUTTON * 2 - PICK_ROOM
+    local room = width - PADDING * 2 - BUTTON * HEAD_BUTTONS - PICK_ROOM
     frame.underline:SetWidth(Theme.SetGuide(frame.name, frame.badge, state.name, room, Sources.GetActive() or nil) + PICK_ROOM)
     frame.badge:SetShown(frame.badge:IsShown() and not isUltra)
-    frame.view:ClearAllPoints()
-    if not isUltra then
-        frame.view:SetPoint("RIGHT", frame.open, "LEFT", 0, 0)
+    local isSmall = StepWindow.isSmall
+    frame.small.icon:SetShown(isSmall)
+    frame.small.minus:SetShown(not isSmall)
+    frame.facets:SetHeight(isSmall and TITLE_HEIGHT - 2 or HEADER + 30)
+end
+
+--- Minimized: the title with its buttons, which stay where they are, whatever the view.
+---@param state GFGuideState
+function StepWindow.DrawSmall(state)
+    local frame = StepWindow.frame
+    frame:SetWidth(Settings.Get("trackerWidth"))
+    StepWindow.DrawHeader(state, false)
+    for _, part in ipairs({ frame.underline, frame.pick.icon, frame.back, frame.count, frame.next, frame.map,
+        frame.place, frame.body, frame.headRule, frame.footRule, frame.meta, frame.bar, frame.share }) do
+        part:Hide()
     end
+    StepWindow.PlaceOrigin(nil, 0)
+    StepWindow.PlaceTimers({}, 0)
+    if StepWindow.wait then
+        StepWindow.wait:Hide()
+    end
+    frame:SetHeight(TITLE_HEIGHT)
+    ns.GuideTabs.Draw(false, 1)
 end
 
 --- Where the player is needed now: the person to talk to, or else the zone.
@@ -542,9 +624,7 @@ end
 function StepWindow.DrawMeta(state, more, top)
     local frame = StepWindow.frame
     local hasSteps = state.total > 0
-    local x = -PADDING - 1 - BOX / 2
     if not hasSteps then
-        frame.view:SetPoint("CENTER", frame, "TOPRIGHT", x, -SMALL_TOP - (ICON + LINE_GAP) / 2)
         return top
     end
     local zone = state.map and ns.Geo.MapName(state.map)
@@ -554,8 +634,7 @@ function StepWindow.DrawMeta(state, more, top)
     parts[#parts + 1] = zone
     frame.meta:SetText(table.concat(parts, "  ·  "))
     frame.meta:SetPoint("LEFT", frame, "TOPLEFT", TEXT_LEFT + 1, -top - META_HEIGHT / 2)
-    frame.meta:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING - BOX_ROOM)
-    frame.view:SetPoint("CENTER", frame, "TOPRIGHT", x, -top - META_HEIGHT / 2)
+    frame.meta:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
     return top + META_HEIGHT
 end
 
@@ -569,6 +648,7 @@ function StepWindow.Draw(state, timers)
     local top = isUltra and (hasStrip and 1 or SMALL_TOP) or hasSteps and HEADER or TITLE_HEIGHT
     frame:SetWidth(width)
     StepWindow.DrawHeader(state, isUltra)
+    frame.body:Show()
 
     ---@param line Texture|table
     local function place(line)
@@ -707,7 +787,7 @@ function StepWindow.Draw(state, timers)
     frame.footRule:SetShown(hasSteps and not isUltra)
     StepWindow.DrawProgress(state, isUltra)
     frame:SetHeight(top)
-    ns.GuideTabs.Draw(not isUltra, Settings.Get("trackerAlpha") / 100)
+    ns.GuideTabs.Draw(true, Settings.Get("trackerAlpha") / 100, isUltra)
 end
 
 --- Cuts what the steps say to the given height. A new step is shown from its beginning.
@@ -1088,7 +1168,7 @@ function StepWindow.TidyUp()
             StepWindow.isArrowAwake = source.WakeArrow()
         end
         source.SetVisible(not Settings.Get("tracker") or Settings.Get("otherWindow"),
-            not Settings.Get("arrow") or Settings.Get("otherArrow"),
+            (not Settings.Get("arrow") or Settings.Get("otherArrow")) and not StepWindow.isSmall,
             not Settings.Get("buttons") or Settings.Get("otherButtons"),
             not Settings.Get("worldRoute") or Settings.Get("otherPins"),
             not Settings.Get("minimapRoute") or Settings.Get("otherPins"))

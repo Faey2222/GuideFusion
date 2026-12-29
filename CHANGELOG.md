@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.31.1-alpha
+
+- Fixed: nobody in the group was recognised ("without GuideFusion"), because the characters of WoW Forever
+  have surnames. Everyone in the group needs this version.
+- Players who did not answer are asked again after a while.
+- The step window can be minimized, which hides the arrow as well. In dungeons it does so by itself (setting
+  "Minimize in dungeons").
+- The ultra compact view has tabs too, on top of the window, if more than one guide is open. Its menu button
+  stands there as well, at the right.
+- The version is shown in the settings and in the tooltip of the minimap button.
+
 ## 0.31.0-alpha
 
 First public version. This is an alpha: expect rough edges and please report them.

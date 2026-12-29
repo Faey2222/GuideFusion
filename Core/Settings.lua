@@ -131,6 +131,7 @@ Settings.PAGES = {
             under("tracker", switch("trackerDone", true)), under("tracker", switch("trackerTimers", true)),
         } },
         { key = "behaviour", items = {
+            under("tracker", switch("trackerDungeon", true)),
             under("tracker", switch("trackerCombat", false)), under("tracker", switch("trackerLock", false)),
             foreign("otherWindow"),
         } },

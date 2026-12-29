@@ -62,7 +62,8 @@ function Frame:SetColorTexture(r, g, b, a) assert(r and g and b and a) self.file
 -- Like in the client: the alpha of a texture's colour and SetAlpha are one value.
 function Frame:SetVertexColor(r, g, b, a) assert(r and g and b) self.color, self.alpha = { r, g, b, 1 }, a or 1 end
 function Frame:SetTexture(file) self.file = file end
-function Frame:SetTexCoord(l, r, t, b) assert(l >= 0 and r <= 1 and t >= 0 and b <= 1) self.coord = { l, r, t, b } end
+function Frame:SetTexCoord(...) local n = select("#", ...) assert(n == 4 or n == 8) for i = 1, n do local v = select(i, ...) assert(v >= 0 and v <= 1) end self.coord = { ... } end
+IsInInstance = rawget(_G, "IsInInstance") or function() return MOCK_INSIDE ~= nil, MOCK_INSIDE or "none" end
 function Frame:ClearAllPoints() self.points = {} end
 function Frame:SetAllPoints(to) self.w, self.h = (to or self.parent).w or 0, (to or self.parent).h or 0 self.points = { { "TOPLEFT", to or self.parent, "TOPLEFT", 0, 0 }, { "BOTTOMRIGHT", to or self.parent, "BOTTOMRIGHT", 0, 0 } } end
 function Frame:SetPoint(point, a, b, c, d)

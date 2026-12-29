@@ -304,6 +304,10 @@ function Window:CreateSide()
     self.side = ns.GuideList.New(side, SIDE_WIDTH + 6, WINDOW_HEIGHT - PAGE_TOP - 140)
     self.current = self:CreateCurrent(side, SIDE_WIDTH)
     self.progress = self:CreateProgress(side, SIDE_WIDTH)
+    -- Below the pages of the settings. The library has the running guide there.
+    self.version = Theme.Text(side, "small", Theme.colors.muted)
+    self.version:SetPoint("BOTTOM", 0, PADDING)
+    self.version:SetText(L.VERSION:format(ns.VERSION))
 end
 
 --- The list beside it, its editor, and what the picked guide is about.
@@ -541,6 +545,7 @@ function Window:Arrange()
     self.columnRule:SetPoint("TOPLEFT", RAIL_WIDTH + (isSide and SIDE_WIDTH or LIST_WIDTH), -1)
     self.detailRule:SetShown(isLibrary)
     self.sideFrame:SetShown(isSide)
+    self.version:SetShown(area == "settings")
     for _, part in ipairs({ self.card, self.cardRule, self.playButton, self.slider, self.speedButton, self.legend,
         self.compactButton, self.viewTabs.frame }) do
         part:SetShown(isMap)
