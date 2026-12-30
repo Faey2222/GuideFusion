@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: 0.34.1, an early version. Expect rough edges and please report what goes wrong.**
+**Status: 0.35.0, an early version. Expect rough edges and please report what goes wrong.**
 
 ## Install
 
@@ -26,6 +26,8 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 
 ## Use
 
+- The first time, a **setup** shows which addons are there and lets you choose the views of step and group window, route and arrow.
+  Open it again with `/gf install` or in the settings (main window). `/gf install check` also reads all guides anew.
 - `/gf`, the button at the minimap, the one in the menu of Esc or a key binding (category AddOns) opens the window.
   A right click on the button at the minimap opens the guides, dragging moves it.
 - Size: drag the lower right corner or turn the mouse wheel with Ctrl held, right-click the corner for the
@@ -40,9 +42,12 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 - **Ways on foot** (settings, route line): prefer roads or take the fastest way. Both keep out of towns of the other faction if QuestieDB is installed.
 - **Tabs**: tabs stand beside the step window (on top of it in the ultra compact view), the plus next to them opens another guide beside the running one, up to five. Only the active tab
   leads arrow, maps and buttons, every guide keeps its step.
-- **Group**: a window shows the step of everyone in the group who has GuideFusion. Its button synchronises your guide:
+- **Group**: a window shows the step of everyone in the group who has GuideFusion, and their experience. Its button synchronises your guide:
   everybody sees your step and what is still missing for it, waits for the slower ones and can share missing quests. A dynamic guide can be made for the whole group. No guide text
-  is ever sent, only checksums, step and quest numbers; everyone builds it from guides that all of them own.
+  is ever sent, only checksums, numbers of steps and quests, level and experience;
+  the experience of those without GuideFusion is taken from the addon Readycheck if they have it; everyone builds it from guides that all of them own.
+- **Accompany**: if guides differ and somebody's goal is much closer, the step window offers to go along. Arrow and maps
+  follow their guide until both lead the same way again. Sent are the coordinates of the goal and quest numbers.
 - **Guide menu**: a click on the guide's name in the step window switches guides or optimizes the running one.
 - The running guide with its progress stands above the guide list and is marked in it. A click leads to the
   current step.
@@ -51,6 +56,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 - **Buttons** for quest items and targets sit on the step window until you drag them away.
 - **Far places**: the route takes the fastest way, on foot, by known flight paths, ship, zeppelin or tram.
 - **Direction arrow**: points along the walking path and shows distance and time. Drag to move.
+- **Dead**: arrow and route turn red and lead to your corpse. Back to life, the guide goes on where it was.
 - **Bronze**: step window, tab, arrow and route turn from blue to bronze while a guide from another addon is active. A strip below its name says which addon that is.
 - **Own destinations**: **Find a place** above the map (in the step window: menu) leads to the
   nearest flight master, inn, repair and so on (needs QuestieDB). Shift-click on the map or right-click a sign leads anywhere. The guide goes on after arrival.

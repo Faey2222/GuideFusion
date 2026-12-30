@@ -338,6 +338,8 @@ local function readTasks(text)
     return tasks
 end
 
+Sync.ReadTasks = readTasks
+
 --- Tells what changed: the step of the leader, and what the player lacks for it.
 function Sync.Tell()
     if toldNewcomers ~= Party.newcomers then

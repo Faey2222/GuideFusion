@@ -76,6 +76,10 @@ function UnitSex() return 2 end
 function GetRealmName() return "Test" end
 function GetCurrentRegion() return 3 end
 function InCombatLockdown() return MOCK_COMBAT == true end
+function UnitIsDead() return MOCK_DEAD == "body" or MOCK_DEAD == "feigned" end
+function UnitIsGhost() return MOCK_DEAD == "ghost" end
+function UnitIsFeignDeath() return MOCK_DEAD == "feigned" end
+C_DeathInfo = { GetCorpseMapPosition = function() end }
 function GetCVar() return "0" end
 C_AddOns = setmetatable({ GetAddOnMetadata = function() return "4.0.0" end }, { __index = returnsInert })
 function IsShiftKeyDown() return false end

@@ -338,6 +338,12 @@ def disc(pen: Pen) -> None:
     pen.disc(50, 50, 49)
 
 
+def half(pen: Pen) -> None:
+    """The left half of the disc. Turned behind a window of half the width it becomes a ring that fills."""
+    pen.disc(50, 50, 49)
+    pen.box(50, 0, 100, 100, erase=True)
+
+
 def ring(pen: Pen) -> None:
     pen.disc(50, 50, 49)
     pen.disc(50, 50, 43.5, erase=True)
@@ -444,7 +450,7 @@ ICONS: dict[str, tuple[Callable[[Pen], None], int]] = {
     "box": (box, 32), "box-on": (box_on, 32), "dot": (dot, 32), "plus": (plus, 32),
     "accept": (accept, 64), "turnin": (turnin, 64), "objective": (objective, 64), "dungeon": (dungeon, 64),
     "waypoint": (waypoint, 64), "flight": (flight, 64), "hearth": (hearth, 64), "ship": (ship, 64),
-    "grave": (grave, 64), "disc": (disc, 64), "ring": (ring, 64), "traveller": (traveller, 64),
+    "grave": (grave, 64), "disc": (disc, 64), "half": (half, 64), "ring": (ring, 64), "traveller": (traveller, 64),
     "dot-small": (dot_small, 32), "target": (target, 64), "compass": (compass, 64), "pill": (pill, 64),
     "spark": (spark, 64), "rows": (rows, 64), "search": (search, 64), "pin": (pin, 64), "more": (more, 64),
     "talk": (talk, 64), "bag": (bag, 64), "trash": (trash, 64), "people": (people, 64),
@@ -565,6 +571,7 @@ def save_crystal_arrow() -> None:
     small = cut.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
     small.save(MEDIA / "arrow-crystal.tga")
     in_bronze(small).save(MEDIA / "arrow-crystal-bronze.tga")
+    in_bronze(small, RED).save(MEDIA / "arrow-crystal-red.tga")
     ground = Image.new("L", size)
     ground.paste(small.getchannel("A").resize((196, 196), Image.Resampling.LANCZOS), (30, 30))
     ground = ground.filter(ImageFilter.GaussianBlur(9))

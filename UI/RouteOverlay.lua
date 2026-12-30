@@ -88,6 +88,7 @@ local function layOut(surface, reach, place, isWanted)
         surface.paths[surface.count] = path
         path.n, path.mode, path.isCurrent = 0, leg.mode, leg.isCurrent
         path.isFromPlayer, path.isForeign = leg.isFromPlayer, Theme.isForeign
+        path.isToCorpse = Trip.corpse ~= nil
         return path
     end
     for _, leg in ipairs(Trip.legs) do
@@ -273,7 +274,8 @@ function Overlay.DrawMinimap(elapsed)
     if not minimap then
         return
     end
-    local player = Settings.Get("minimapRoute") and not ns.StepWindow.isSmall and #Trip.stops > 0 and Trip.PlayerPoint()
+    local player = Settings.Get("minimapRoute") and (Trip.corpse or not ns.StepWindow.isSmall)
+        and #Trip.stops > 0 and Trip.PlayerPoint()
     if not player then
         clear(minimap)
         return

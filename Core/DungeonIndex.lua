@@ -122,6 +122,13 @@ function Index.Scan(refs, onProgress)
     C_Timer.After(SCAN_INTERVAL, step)
 end
 
+--- Forgets what is known, so that everything is read again.
+function Index.Forget()
+    Index.Stop()
+    GuideFusionDB.dungeons = nil
+    unreadable, isMeasured = {}, {}
+end
+
 function Index.Stop()
     scanToken = scanToken + 1
 end

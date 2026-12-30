@@ -33,8 +33,16 @@ ns.Party = Party
 ---@field tasks number
 ---@field have number|nil      of what the step wants collected or killed
 ---@field need number|nil
+---@field experience GFExperience|nil  only from those who share it and can still rise
+---@field goal GFMemberGoal|nil  where their guide leads
+---@field company string|nil  whom they go along with
+---@field tellsExperience boolean|nil  their GuideFusion tells it, or that there is nothing to tell
 ---@field problems string[]|nil  what they lack for the shared step
 ---@field answer { share: string, state: string }|nil
+
+---@class GFExperience
+---@field share number   0..1, how much of the level is done
+---@field rested number  rested experience as a part of the level, can be more than 1
 
 --- The group as a guide for all of it sees it.
 ---@class GFTeam
@@ -57,6 +65,8 @@ local MAX_UNITS = 4
 -- in a long fight or while somebody is still loading.
 local GREET_AGAIN = { 10, 30, 60, 120, 300 }
 local BUILD_MILLISECONDS = 9
+-- Experience changes with every kill, so it is only told now and then.
+local EXPERIENCE_SECONDS = 5
 
 ---@type table<string, GFPartyMember>  also those who are offline for a moment
 local known = {}
@@ -91,6 +101,12 @@ local function nameOf(unit)
     -- The player's own name may come complete.
     local full = type(second) == "string" and second ~= "" and name .. " " .. second or name
     return full, name:match("^[^%s%-]+") or name
+end
+
+--- The player's name as the others know it.
+---@return string|nil
+function Party.OwnName()
+    return (nameOf("player"))
 end
 
 --- Whoever is in the group and sent a message. Only the group can write there, so a first name
@@ -187,6 +203,9 @@ end
 
 ---@type string|nil, string|nil  progress as last sent
 local told, toldCount
+---@type string|nil
+local toldExperience
+local experienceAt = 0
 local tries, greetAt = 0, 0
 
 --- Asks once more while somebody seems to be without GuideFusion.
@@ -212,7 +231,7 @@ Wire.On("H", function(sender, text)
     end
     member.hasAddon, member.hasData, member.level = true, data == "1", tonumber(level) or member.level
     if wants == "1" then
-        told, toldCount = nil, nil -- a newcomer needs the place again as well
+        told, toldCount, toldExperience = nil, nil, nil -- a newcomer needs the place again as well
         Party.newcomers = Party.newcomers + 1
         C_Timer.After(GREET_SECONDS, function() greet(false) end)
     end
@@ -557,6 +576,28 @@ local function countTasks()
     return done, total, have, need
 end
 
+--- The player's experience in thousandths of the level, "-" if there is nothing to tell.
+---@return string
+local function writeExperience()
+    local xp, needed = ns.Plain(UnitXP("player")), ns.Plain(UnitXPMax("player"))
+    if not Settings.Get("partyShare") or UnitLevel("player") >= ns.Composer.MAX_LEVEL
+        or type(xp) ~= "number" or type(needed) ~= "number" or needed <= 0 then
+        return "-"
+    end
+    local rested = ns.Plain(GetXPExhaustion()) or 0
+    return ("%d;%d"):format(math.floor(math.min(1, xp / needed) * 1000), math.floor(math.min(9, rested / needed) * 1000))
+end
+
+local function tellExperience()
+    if toldExperience and GetTime() - experienceAt < EXPERIENCE_SECONDS then
+        return
+    end
+    local text = writeExperience()
+    if text ~= toldExperience and Wire.Send("X", text) then
+        toldExperience, experienceAt = text, GetTime()
+    end
+end
+
 --- Tells the others where the player is, if that changed.
 function Party.Tell()
     local hasListener = false
@@ -579,7 +620,19 @@ function Party.Tell()
     if count ~= (toldCount or "0;0") and Wire.Send("O", count) then
         toldCount = count
     end
+    tellExperience()
 end
+
+Wire.On("X", function(sender, text)
+    local member = Party.MemberOf(sender)
+    if not member then
+        return
+    end
+    local share, rested = text:match("^(%d%d?%d?%d?);(%d%d?%d?%d?)$")
+    member.tellsExperience = true
+    member.experience = share and { share = math.min(1, tonumber(share) / 1000), rested = tonumber(rested) / 1000 } or nil
+    Party.Changed()
+end)
 
 Wire.On("O", function(sender, text)
     local member = Party.MemberOf(sender)
@@ -639,7 +692,7 @@ function Party.OnEvent(event, unit)
     if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
         isGreetPending = true
         C_Timer.After(GREET_SECONDS, function()
-            isGreetPending, told, toldCount = false, nil, nil
+            isGreetPending, told, toldCount, toldExperience = false, nil, nil, nil
             tries, greetAt = 0, GetTime()
             greet(true)
         end)

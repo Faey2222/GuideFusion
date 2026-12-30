@@ -154,10 +154,15 @@ Settings.PAGES = {
     } },
     { key = "party", area = "windows", groups = {
         { key = "shown", items = {
-            switch("partyWindow", true), under("partyWindow", number("partySize", 100, 60, 160, 5, "%")),
+            switch("partyWindow", true),
+            under("partyWindow", { key = "partyView", kind = "choice", default = "full", choices = { "full", "compact", "ultra" } }),
+            under("partyWindow", number("partySize", 100, 60, 160, 5, "%")),
             under("partyWindow", switch("partyLock", false)),
         } },
-        { key = "behaviour", items = { switch("partyShare", true), switch("partyWait", true) } },
+        { key = "behaviour", items = {
+            under("partyWindow", switch("partyPause", true)), switch("partyShare", true), switch("partyWait", true), switch("partyCompany", true),
+            under("partyCompany", switch("partyCompanyAuto", false)),
+        } },
     } },
     { key = "window", area = "windows", groups = {
         { key = "behaviour", items = {
@@ -165,7 +170,7 @@ Settings.PAGES = {
             switch("itemPopup", true), switch("journalRoute", true),
         } },
         { key = "look", items = {
-            switch("motion", true), number("windowAlpha", 100, 40, 100, 5, "%"), action("windowSize"),
+            switch("motion", true), number("windowAlpha", 100, 40, 100, 5, "%"), action("windowSize"), action("setup"),
         } },
     } },
     { key = "sound", area = "general", groups = {
@@ -241,6 +246,12 @@ end
 ---@return boolean
 function Settings.Has(key)
     return byKey[key] ~= nil
+end
+
+---@param key string
+---@return GFSetting
+function Settings.Item(key)
+    return byKey[key]
 end
 
 local function changed()

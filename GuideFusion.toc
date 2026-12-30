@@ -2,7 +2,7 @@
 ## Title: GuideFusion
 ## Notes: See the journey of your leveling guides: animated route map with zones, travel and dungeons.
 ## Notes-deDE: Zeigt die Reise deiner Leveling-Guides: animierte Routenkarte mit Zonen, Reisewegen und Dungeons.
-## Version: 0.34.1
+## Version: 0.35.0
 ## X-License: GPL-3.0-only
 ## X-Website: https://github.com/Faey2222/GuideFusion
 ## IconTexture: Interface\AddOns\GuideFusion\Media\emblem
@@ -37,6 +37,7 @@ Data\Roads.lua
 Data\FlightCourses.lua
 Data\FlightPoints.lua
 Core\Router.lua
+Core\Corpse.lua
 Core\Walks.lua
 Core\Sources.lua
 Core\DungeonIndex.lua
@@ -64,6 +65,7 @@ Routes\Recipe.lua
 Routes\Ideal.lua
 Core\Wire.lua
 Routes\Party.lua
+Routes\Readycheck.lua
 Core\Tabs.lua
 Core\Favorites.lua
 Sources\DungeonJournal.lua
@@ -79,6 +81,7 @@ UI\Geo.lua
 Core\Flights.lua
 Core\Travel.lua
 Core\Trip.lua
+Routes\Companion.lua
 UI\RoutePainter.lua
 UI\RouteOverlay.lua
 UI\Floating.lua
@@ -106,6 +109,8 @@ UI\LevelRange.lua
 UI\RoutePanel.lua
 UI\GuideDetail.lua
 UI\SettingsPage.lua
+UI\SetupPictures.lua
+UI\Setup.lua
 UI\MainWindow.lua
 UI\WindowLists.lua
 UI\WindowRoute.lua

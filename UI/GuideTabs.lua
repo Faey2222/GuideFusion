@@ -58,14 +58,21 @@ local function signOf(entry)
     return low and tostring(low), "book"
 end
 
+--- Where the screen has room for what lies flat on a window.
+---@param window Frame|table
+---@return "TOP"|"BOTTOM"
+local function flatSide(window)
+    local top = window:GetTop()
+    local screen = UIParent:GetHeight() * UIParent:GetEffectiveScale() / window:GetEffectiveScale()
+    return top and top + FLAT_HEIGHT + MARGIN > screen and "BOTTOM" or "TOP"
+end
+
 --- Where the screen has room for the tabs.
 ---@return "LEFT"|"RIGHT"|"TOP"|"BOTTOM"
 local function freeSide()
     local window = GuideTabs.frame:GetParent()
     if GuideTabs.isFlat then
-        local top = window:GetTop()
-        local screen = UIParent:GetHeight() * UIParent:GetEffectiveScale() / window:GetEffectiveScale()
-        return top and top + FLAT_HEIGHT + MARGIN > screen and "BOTTOM" or "TOP"
+        return flatSide(window)
     end
     local left = window:GetLeft()
     return left and left < WIDTH + MARGIN and "RIGHT" or "LEFT"
@@ -73,8 +80,8 @@ end
 
 --- Lets the light of a tab come from the outer edge. The picture has it on its left.
 ---@param texture Texture|table
-local function turnLight(texture)
-    local side = GuideTabs.side
+---@param side "LEFT"|"RIGHT"|"TOP"|"BOTTOM"
+local function turnLight(texture, side)
     if side == "TOP" then
         texture:SetTexCoord(0, 0, 1, 0, 0, 1, 1, 1)
     elseif side == "BOTTOM" then
@@ -94,15 +101,17 @@ function GuideTabs.Above()
 end
 
 ---@param button Button|table
-local function dress(button)
+---@param colors table<string, GFColor>
+---@param window Frame|table  is dragged with it
+local function dress(button, colors, window)
     button:SetSize(WIDTH, HEIGHT)
-    button.wash = Theme.Texture(button, "BORDER", Theme.Media("fade"), Theme.guide.selected)
+    button.wash = Theme.Texture(button, "BORDER", Theme.Media("fade"), colors.selected)
     button.wash:SetAllPoints()
     button.wash:Hide()
-    button.icon = Theme.Texture(button, "ARTWORK", nil, Theme.guide.muted)
+    button.icon = Theme.Texture(button, "ARTWORK", nil, colors.muted)
     button.icon:SetSize(ICON, ICON)
     button.icon:SetPoint("CENTER")
-    ns.Floating.Forward(button, ns.StepWindow.frame)
+    ns.Floating.Forward(button, window)
 end
 
 ---@param button Button|table
@@ -126,27 +135,84 @@ end
 
 --- Ground and frame of a rail, inside of what cuts it off at the window.
 ---@param parent Frame|table
+---@param colors table<string, GFColor>
 ---@return Frame|table frame
 ---@return Frame|table shell
-local function newRail(parent)
+local function newRail(parent, colors)
     local frame = CreateFrame("Frame", nil, parent)
     frame:SetClipsChildren(true)
     local shell = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    Theme.Panel(shell, Theme.guide.background)
-    shell.facets = Theme.Facets(shell, HEIGHT * 2, 0.08, Theme.guide)
+    Theme.Panel(shell, colors.background)
+    shell.facets = Theme.Facets(shell, HEIGHT * 2, 0.08, colors)
     shell.facets:SetPoint("TOPLEFT", 1, -1)
     shell.facets:SetPoint("TOPRIGHT", -1, -1)
-    Theme.Border(shell, Theme.guide)
+    Theme.Border(shell, colors)
     frame:Hide()
     return frame, shell
 end
 
+--- Lets a rail lie on the upper or lower edge of the window.
+---@param frame Frame|table
+---@param shell Frame|table
+---@param corner "LEFT"|"RIGHT"
+---@param side "TOP"|"BOTTOM"
+local function layFlat(frame, shell, corner, side)
+    local isTop, inwards = side == "TOP", corner == "LEFT" and 1 or -1
+    local sign = isTop and 1 or -1
+    frame:ClearAllPoints()
+    shell:ClearAllPoints()
+    frame:SetPoint((isTop and "BOTTOM" or "TOP") .. corner, frame:GetParent(), side .. corner, inwards * (TOP - MARGIN), sign * OUTSIDE)
+    shell:SetPoint(side .. corner, inwards * MARGIN, -sign * MARGIN)
+end
+
+--- The menu of a window without a header, as a tab that lies flat on its edge.
+---@param window Frame|table
+---@param colors table<string, GFColor>
+---@param onClick fun()
+---@return Frame|table menu  with Place(isForced), which keeps it where the screen has room
+function GuideTabs.NewMenu(window, colors, onClick)
+    local menu, shell = newRail(window, colors)
+    local button = CreateFrame("Button", nil, shell)
+    dress(button, colors, window)
+    button.icon:SetTexture(Theme.Media("more"))
+    button:SetScript("OnEnter", function()
+        ns.Motion.Light(button.wash, true)
+        ns.Tip:SetOwner(button, "ANCHOR_" .. menu.side)
+        ns.Tip:AddLine(L.MENU, unpack(colors.bright))
+        ns.Tip:Show()
+    end)
+    button:SetScript("OnLeave", function()
+        ns.Motion.Light(button.wash, false)
+        ns.Tip:Hide()
+    end)
+    button:SetScript("OnClick", function() onClick() end)
+    menu.shell, menu.button = shell, button
+    menu:SetSize(FLAT_WIDTH + MARGIN * 2, FLAT_HEIGHT + MARGIN)
+    shell:SetSize(FLAT_WIDTH, FLAT_HEIGHT + UNDER)
+    shell.facets:SetHeight(FLAT_HEIGHT + UNDER - 2)
+    button:SetSize(FLAT_WIDTH, FLAT_HEIGHT)
+    ---@param isForced boolean|nil
+    function menu:Place(isForced)
+        local side = flatSide(window)
+        if side == self.side and not isForced then
+            return
+        end
+        self.side = side
+        layFlat(self, shell, "RIGHT", side)
+        button:ClearAllPoints()
+        button:SetPoint(side)
+        turnLight(button.wash, side)
+    end
+    menu:Place(true)
+    return menu
+end
+
 ---@param parent Frame|table
 function GuideTabs.Create(parent)
-    local frame, shell = newRail(parent)
+    local frame, shell = newRail(parent, Theme.guide)
     GuideTabs.frame, GuideTabs.shell, GuideTabs.buttons = frame, shell, {}
     local add = CreateFrame("Button", nil, shell)
-    dress(add)
+    dress(add, Theme.guide, parent)
     add.rule = Theme.Rule(add, Theme.guide)
     add.icon:SetTexture(Theme.Media("plus"))
     add:SetScript("OnEnter", function()
@@ -159,15 +225,7 @@ function GuideTabs.Create(parent)
         end
     end)
     GuideTabs.add = add
-    local menu, menuShell = newRail(parent)
-    local button = CreateFrame("Button", nil, menuShell)
-    dress(button)
-    button.icon:SetTexture(Theme.Media("more"))
-    button:SetScript("OnEnter", function() light(button, L.MENU) end)
-    button:SetScript("OnLeave", function() unlight(button) end)
-    button:SetScript("OnClick", function() ns.StepWindow.ShowMenu() end)
-    menu.shell, menu.button = menuShell, button
-    GuideTabs.menu = menu
+    GuideTabs.menu = GuideTabs.NewMenu(parent, Theme.guide, function() ns.StepWindow.ShowMenu() end)
 end
 
 ---@param index number
@@ -178,7 +236,7 @@ local function getButton(index)
         return button
     end
     button = CreateFrame("Button", nil, GuideTabs.shell)
-    dress(button)
+    dress(button, Theme.guide, ns.StepWindow.frame)
     button.ground = Theme.Texture(button, "BORDER", Theme.Media("fade"), Theme.colors.selected)
     button.ground:SetAllPoints()
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -233,21 +291,7 @@ local function placeTab(button, index)
     else
         button:SetPoint("TOP" .. side, 0, -(index - 1) * HEIGHT)
     end
-    turnLight(button.wash)
-end
-
---- Lets a rail lie on the upper or lower edge of the window.
----@param frame Frame|table
----@param shell Frame|table
----@param corner "LEFT"|"RIGHT"
-local function layFlat(frame, shell, corner)
-    local side = GuideTabs.side
-    local isTop, inwards = side == "TOP", corner == "LEFT" and 1 or -1
-    local sign = isTop and 1 or -1
-    frame:ClearAllPoints()
-    shell:ClearAllPoints()
-    frame:SetPoint((isTop and "BOTTOM" or "TOP") .. corner, frame:GetParent(), side .. corner, inwards * (TOP - MARGIN), sign * OUTSIDE)
-    shell:SetPoint(side .. corner, inwards * MARGIN, -sign * MARGIN)
+    turnLight(button.wash, side)
 end
 
 --- Keeps the tabs on the side where the screen has room for them.
@@ -260,12 +304,8 @@ function GuideTabs.Place(isForced)
     GuideTabs.side = side
     local window, isFlat = frame:GetParent(), GuideTabs.isFlat
     if isFlat then
-        layFlat(frame, shell, "LEFT")
-        local menu = GuideTabs.menu
-        layFlat(menu, menu.shell, "RIGHT")
-        menu.button:ClearAllPoints()
-        menu.button:SetPoint(side)
-        turnLight(menu.button.wash)
+        layFlat(frame, shell, "LEFT", side --[[@as "TOP"|"BOTTOM"]])
+        GuideTabs.menu:Place(isForced)
     else
         frame:ClearAllPoints()
         shell:ClearAllPoints()
@@ -275,7 +315,7 @@ function GuideTabs.Place(isForced)
     end
     for i, button in ipairs(GuideTabs.buttons) do
         placeTab(button, i)
-        turnLight(button.ground)
+        turnLight(button.ground, side)
         button.line:ClearAllPoints()
         button.line:SetSize(LINE, LINE)
         button.line:SetPoint(isFlat and side .. "LEFT" or "TOP" .. side)
@@ -301,10 +341,6 @@ function GuideTabs.Draw(isWanted, alpha, isFlat)
     local menu, room = GuideTabs.menu, FLAT_HEIGHT + UNDER
     menu:SetShown(isWanted and GuideTabs.isFlat)
     if menu:IsShown() then
-        menu:SetSize(FLAT_WIDTH + MARGIN * 2, FLAT_HEIGHT + MARGIN)
-        menu.shell:SetSize(FLAT_WIDTH, room)
-        menu.button:SetSize(FLAT_WIDTH, FLAT_HEIGHT)
-        menu.shell.facets:SetHeight(room - 2)
         applyAlpha(menu.shell, alpha)
         -- In a narrow window the tabs move closer together.
         local free = frame:GetParent():GetWidth() - TOP * 2 - FLAT_WIDTH - FLAT_GAP

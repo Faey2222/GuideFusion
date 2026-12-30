@@ -152,6 +152,7 @@ Theme.kinds = {
     turnin = hex("00FF25"),
     dungeon = hex("DB2EEF"),
     target = hex("FF5C8A"),
+    corpse = hex("FF3D33"),
 }
 
 -- How well the levels of a guide fit. As light and as strong as the blue beside them.
@@ -167,8 +168,12 @@ Theme.lineColors = {
 --- Colour of a route line.
 ---@param mode GFTravelMode
 ---@param isForeign boolean|nil  leads along a guide of another addon
+---@param isToCorpse boolean|nil  the character is dead
 ---@return GFColor
-function Theme.LegColor(mode, isForeign)
+function Theme.LegColor(mode, isForeign, isToCorpse)
+    if isToCorpse then
+        return Theme.kinds.corpse
+    end
     local choice = ns.Settings.Get("lineColor")
     -- Another colour than the usual one was picked by the player and stays.
     if mode == "walk" and isForeign and choice == "cyan" then
@@ -184,7 +189,7 @@ local MODE_ICONS = {
 ---@type table<GFNodeKind, string>
 local KIND_ICONS = {
     path = "waypoint", accept = "accept", complete = "objective",
-    turnin = "turnin", dungeon = "dungeon", target = "target",
+    turnin = "turnin", dungeon = "dungeon", target = "target", corpse = "grave",
 }
 
 --- Icon and colour of what happens at a node.
@@ -465,6 +470,59 @@ function Theme.Bar(parent, width, height, colors)
     end
     bar.fill:SetWidth(1)
     return bar
+end
+
+--- Part of a disc that fills clockwise from the top. Whatever lies on its middle makes a ring of it.
+---@param parent Frame|table
+---@param size number
+---@param level number  how far above the parent
+---@return { SetShare: fun(self: table, share: number), SetColor: fun(self: table, color: GFColor), SetSize: fun(self: table, size: number), share: number }
+function Theme.Sector(parent, size, level)
+    local sector = { share = 0, parts = {} }
+    ---@param side string
+    ---@return Texture|table
+    local function newHalf(side)
+        local window = CreateFrame("Frame", nil, parent)
+        window:SetFrameLevel(parent:GetFrameLevel() + level)
+        window:SetPoint("TOP" .. side, parent, "TOP" .. side)
+        window:SetClipsChildren(true)
+        local holder = CreateFrame("Frame", nil, window)
+        holder:SetFrameLevel(parent:GetFrameLevel() + level)
+        holder:SetPoint("TOP" .. side)
+        sector.parts[#sector.parts + 1] = { window = window, holder = holder }
+        local texture = Theme.Texture(holder, "ARTWORK", Theme.Media("half"), Theme.colors.bright)
+        texture:SetAllPoints()
+        return texture
+    end
+    -- The left half of the disc stands behind both windows. Turned by up to a half turn it comes out at the right, and
+    -- from there on at the left.
+    sector.right, sector.left = newHalf("RIGHT"), newHalf("LEFT")
+
+    ---@param share number
+    function sector:SetShare(share)
+        self.share = math.max(0, math.min(1, share))
+        local angle = self.share * 2 * math.pi
+        self.right:SetRotation(-math.min(angle, math.pi))
+        self.left:SetRotation(-math.max(angle, math.pi))
+        self.right:SetShown(self.share > 0)
+        self.left:SetShown(self.share > 0.5)
+    end
+
+    ---@param wanted number
+    function sector:SetSize(wanted)
+        for _, part in ipairs(self.parts) do
+            part.window:SetSize(wanted / 2, wanted)
+            part.holder:SetSize(wanted, wanted)
+        end
+    end
+    sector:SetSize(size)
+
+    ---@param color GFColor
+    function sector:SetColor(color)
+        self.right:SetVertexColor(unpack(color))
+        self.left:SetVertexColor(unpack(color))
+    end
+    return sector
 end
 
 --- Ground behind the head of a window: light from above on the facets of a diamond.
@@ -861,7 +919,7 @@ function Theme.GlyphButton(parent, size, icon, onClick, onTooltip, colors)
     colors = colors or Theme.colors
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(size, size)
-    button.wash = Theme.Texture(button, "BACKGROUND", nil, colors.hover)
+    button.wash = Theme.Texture(button, "BACKGROUND", Theme.Media("button"), colors.hover)
     button.wash:SetAllPoints()
     button.wash:Hide()
     if icon then

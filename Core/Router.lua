@@ -17,6 +17,7 @@ local COMBAT_WAIT = 1        -- seconds
 local MAX_CACHED_TILES = 120
 local SNAP_CELLS = 6         -- how far a guide point may lie from walkable ground
 local SNAP_PENALTY = 2       -- walking to the point itself is dearer than walking on
+local WIDE_CELLS, WIDE_PENALTY = 6, 20 -- the same where nothing right beside the point can be reached
 local SWIM_COST = 3
 local ENEMY_COST = 6         -- a detour is worth this much to stay out of an enemy town
 local OFFROAD_COST = 2       -- a yard beside the road counts as two
@@ -190,26 +191,27 @@ end
 ---@param map GFWalkMap
 ---@param px number  position in cells
 ---@param py number
+---@param isWide boolean|nil  every floor of caves and buildings around, not only what is closest
 ---@return table<number, number> penalties  node id -> cost of reaching the point from it
-local function surfacesNear(map, px, py)
+local function surfacesNear(map, px, py, isWide)
     ---@type table<number, number>
     local found = {}
     local cx, cy = floor(px), floor(py)
-    local last = SNAP_CELLS
+    local last = isWide and WIDE_CELLS or SNAP_CELLS
     local ring = 0
     while ring <= last do
         for gx = cx - ring, cx + ring do
             local isEdge = abs(gx - cx) == ring
             for gy = cy - ring, cy + ring, isEdge and 1 or max(1, 2 * ring) do
                 local dx, dy = gx + 0.5 - px, gy + 0.5 - py
-                local penalty = math.sqrt(dx * dx + dy * dy) * SNAP_PENALTY
+                local penalty = math.sqrt(dx * dx + dy * dy) * (isWide and WIDE_PENALTY or SNAP_PENALTY)
                 local layer = 0
                 while true do
                     local id = nodeAt(map, gx, gy, layer)
-                    if id then
+                    if id and (layer > 0 or not isWide) then
                         found[id] = penalty
-                        last = min(last, ring + 1)
-                    elseif layer > 0 then
+                        last = isWide and last or min(last, ring + 1)
+                    elseif not id and layer > 0 then
                         break
                     end
                     layer = layer + 1
@@ -306,7 +308,9 @@ end
 
 --- What makes a way dear besides its length.
 ---@class GFTerms
+---@field start number|nil  the only node to begin at
 ---@field enemies table<number, boolean>
+---@field swim number|nil  how much dearer water is, if not as usual
 ---@field roads (fun(k: number): table<number, number>)|nil  nil: the fastest way
 
 --- How much dearer a cell is because it is not a road: 0 on a road.
@@ -383,14 +387,16 @@ end
 ---@param tx number
 ---@param ty number
 ---@param terms GFTerms
+---@param isWide boolean  the goal may be missed by some yards
 ---@param pause fun()
 ---@return number[]|nil ids  nodes from start to goal
 ---@return number steps
 ---@return number cells  length of the way, water and enemy towns count more
-local function search(map, sx, sy, tx, ty, terms, pause)
+local function search(map, sx, sy, tx, ty, terms, isWide, pause)
     local enemies, hasRoads = terms.enemies, terms.roads ~= nil
+    local swimCost = terms.swim or SWIM_COST
     local weight = hasRoads and ROAD_WEIGHT or HEURISTIC_WEIGHT
-    local starts, goals = surfacesNear(map, sx, sy), surfacesNear(map, tx, ty)
+    local starts, goals = terms.start and { [terms.start] = 0 } or surfacesNear(map, sx, sy), surfacesNear(map, tx, ty, isWide)
     if not next(starts) or not next(goals) then
         return nil, 0, 0
     end
@@ -488,7 +494,7 @@ local function search(map, sx, sy, tx, ty, terms, pause)
                             local gx, gy = baseX + nx, baseY + nyCell
                             local more = hasRoads and LENGTH[direction] * offRoad(terms, map, gx, gy) or 0
                             reach(id, target, gx, gy, here + more + LENGTH[direction]
-                                * (surface == 2 and SWIM_COST or 1) * (enemies[gx * width + gy] and ENEMY_COST or 1),
+                                * (surface == 2 and swimCost or 1) * (enemies[gx * width + gy] and ENEMY_COST or 1),
                                 hereExtra + more)
                         end
                     end
@@ -603,6 +609,25 @@ local function straighten(map, ids, terms, pause)
     return result
 end
 
+-- Up and down there leads by lifts, so what cannot be walked to is not a cave: the closest floor may lie far below.
+---@type table<number, boolean>
+local CITIES = { [1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true }
+
+-- Goals with nothing beside them that can be reached, like a place in a cave under a mountain: the closest ground
+-- is the top of the mountain. The way then ends at the closest place that can be reached. Remembered, because finding
+-- out takes a long search.
+---@type table<string, { instance: number, node: number, x: number, y: number, goalX: number, goalY: number }>
+local closestTo = {}
+
+--- Whether a point lies in the part around a goal that the map does not know.
+---@param closest { x: number, y: number, goalX: number, goalY: number }
+---@param x number
+---@param y number
+---@return boolean
+local function isBeyond(closest, x, y)
+    return (x - closest.goalX) ^ 2 + (y - closest.goalY) ^ 2 <= (closest.x - closest.goalX) ^ 2 + (closest.y - closest.goalY) ^ 2 + 1
+end
+
 ---@param instance number
 ---@return boolean
 function Router.HasMap(instance)
@@ -613,8 +638,9 @@ end
 ---@param from GFNode
 ---@param to GFNode
 ---@param callback fun(points: GFPathPoint[]|nil, steps: number, yards: number)  yards: in the time of a walk
+---@param isGhost boolean|nil  a spirit walks on water, needs no road, and nobody attacks it
 ---@return fun() cancel
-function Router.Find(from, to, callback)
+function Router.Find(from, to, callback, isGhost)
     local isCancelled = false
     local map = ns.Maps and ns.Maps[from.instance]
     local deadline = 0
@@ -637,18 +663,66 @@ function Router.Find(from, to, callback)
         local tx, ty = (to.wy - map.x0) / yards, (to.wx - map.y0) / yards
         ---@type GFTerms
         local terms = {
-            enemies = enemiesOn(from.instance, map, pause),
-            roads = ns.Settings.Get("wayStyle") == "roads" and roadsOn(from.instance) or nil,
+            enemies = isGhost and {} or enemiesOn(from.instance, map, pause),
+            swim = isGhost and 1 or nil,
+            roads = not isGhost and ns.Settings.Get("wayStyle") == "roads" and roadsOn(from.instance) or nil,
         }
-        local ids, steps, cells = search(map, sx, sy, tx, ty, terms, pause)
-        -- Too long a search: better a plain way than none.
-        if not ids and steps > 0 and terms.roads then
-            terms.roads = nil
-            ids, steps, cells = search(map, sx, sy, tx, ty, terms, pause)
+        local goalKey = ("%d:%d:%d"):format(to.instance, floor(tx), floor(ty))
+        local enemies, roads = terms.enemies, terms.roads
+        --- Too long a search: better a plain way than none, and better one through an enemy town than none.
+        ---@param isWide boolean
+        ---@param first number  1 with roads, 2 without, 3 through enemy towns as well
+        ---@return number[]|nil ids, number steps, number cells
+        local function try(isWide, first)
+            local ids, steps, cells = nil, 0, 0
+            for level = first, 3 do
+                if level > 1 or roads then
+                    terms.roads = level == 1 and roads or nil
+                    terms.enemies = level == 3 and {} or enemies
+                    ids, steps, cells = search(map, sx, sy, tx, ty, terms, isWide, pause)
+                    if ids or steps == 0 then
+                        break
+                    end
+                end
+            end
+            return ids, steps, cells
         end
+
+        local closest = closestTo[goalKey]
+        if closest and isBeyond(closest, sx, sy) then
+            return { { wx = to.wx, wy = to.wy, instance = to.instance } }, 1, math.sqrt((tx - sx) ^ 2 + (ty - sy) ^ 2) * yards
+        elseif closest then
+            tx, ty = closest.x, closest.y
+        end
+        -- Whoever stands in such a part comes out where the map begins again.
+        for _, each in pairs(closestTo) do
+            if each.instance == from.instance and isBeyond(each, sx, sy) then
+                terms.start = each.node
+            end
+        end
+        local ids, steps, cells = search(map, sx, sy, tx, ty, terms, false, pause)
         if not ids and steps > 0 then
-            terms.enemies = {}
-            ids, steps, cells = search(map, sx, sy, tx, ty, terms, pause)
+            local level = roads and 2 or 3
+            ---@type number[]|nil, number, number
+            local nearIds, nearSteps, nearCells = nil, 0, 0
+            if not closest and not CITIES[to.map] then
+                nearIds, nearSteps, nearCells = try(true, 1)
+            end
+            if nearIds then
+                -- Was it only too far? Then the goal can be reached from close by.
+                -- Exactly from there: the unreachable ground may lie right above it.
+                local last = nearIds[#nearIds]
+                local gx, gy = locate(map, last)
+                if not search(map, gx + 0.5, gy + 0.5, tx, ty, { enemies = {}, start = last }, false, pause) then
+                    closestTo[goalKey] = { instance = to.instance, node = last, x = gx + 0.5, y = gy + 0.5, goalX = tx, goalY = ty }
+                end
+            end
+            if not closestTo[goalKey] or closest then
+                ids, steps, cells = try(false, level)
+            end
+            if not ids then
+                ids, steps, cells = nearIds, nearSteps, nearCells
+            end
         end
         if not ids then
             return nil, steps, 0

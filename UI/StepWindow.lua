@@ -94,6 +94,7 @@ function StepWindow.SetSmall(isSmall)
     ns.Tip:Hide()
     StepWindow.Read()
     StepWindow.TidyUp()
+    ns.GroupWindow.Read()
 end
 
 local WASH_ALPHA = 0.35 -- strips let the window shine through
@@ -341,6 +342,16 @@ local function rideOf(state)
     return shownRide
 end
 
+--- What stands above the step: whom the player goes along with or waits for, or who has the shorter way.
+---@return GFStrip|nil
+local function stripOf()
+    local text = not ns.Companion.name and ns.Wait.Text()
+    if text then
+        return { icon = "pause", text = text, action = L.WAIT_SKIP, hint = L.WAIT_HINT, onClick = ns.Wait.Skip }
+    end
+    return ns.Companion.Strip()
+end
+
 --- Everything visible as one text, to notice changes.
 ---@param state GFGuideState
 ---@param timers GFTimer[]
@@ -351,8 +362,9 @@ local function signatureOf(state, timers, ride)
     local ref = Sources.GetActive()
     local info = ref and ns.DungeonIndex.Get(ref)
     local low = tostring(info and info.low)
+    local strip = stripOf()
     local parts = { state.name, tostring(state.step), tostring(state.total), low, state.problem or "", tostring(Settings.revision),
-        ns.GuideTabs.Signature(), ns.Wait.Text() or "", ns.Routes.OriginName(ref) or "",
+        ns.GuideTabs.Signature(), strip and strip.text .. strip.action or "", ns.Routes.OriginName(ref) or "",
         ride and ride.title .. (ride.from or "") or "" }
     for _, timer in ipairs(timers) do
         parts[#parts + 1] = "@" .. timer.text
@@ -416,8 +428,10 @@ function StepWindow.Read(isBrief)
         flight.icon = "flight"
         table.insert(timers, 1, flight)
     end
-    local ride = rideOf(state)
-    local signature = signatureOf(state, timers, ride)
+    -- In company the own guide goes on unseen, with its sounds.
+    local shown = ns.Companion.View(state)
+    local ride = rideOf(shown)
+    local signature = signatureOf(state, timers, ride) .. (shown ~= state and signatureOf(shown, timers, ride) or "")
     if signature ~= StepWindow.signature then
         isBrief = false
         StepWindow.signature = signature
@@ -425,8 +439,8 @@ function StepWindow.Read(isBrief)
         if isSmall then
             StepWindow.DrawSmall(state)
         else
-            StepWindow.Draw(state, timers, ride)
-            StepWindow.ShowProgress(state, isNewStep)
+            StepWindow.Draw(shown, timers, ride)
+            StepWindow.ShowProgress(shown, isNewStep)
         end
         -- Only with a guide: the edge that is held then must not be that of an empty window.
         if state.total > 0 then
@@ -631,7 +645,7 @@ function StepWindow.DrawTask(add, state)
     local rows = {}
     if step and advice then
         rows[1] = StepWindow.AddLine(add, step, advice)
-        if not task then
+        if not task and not state.isCompany then
             -- Nothing to tick off: the sign at its end leads on to the next step.
             rows[1].onClick, rows[1].tip = function() goToStep(1) end, L.STEP_FINISH
             rows[1].box:SetTexture(Theme.Media("expand"))
@@ -678,7 +692,7 @@ function StepWindow.Draw(state, timers, ride)
     local frame, used, ruled = StepWindow.frame, 0, 0
     local width, view = Settings.Get("trackerWidth"), Settings.Get("trackerView")
     local isUltra, hasSteps = view == "ultra", state.total > 0
-    local hasStrip = #timers > 0 or ns.Wait.Text() ~= nil
+    local hasStrip = #timers > 0 or stripOf() ~= nil
     local top = isUltra and (hasStrip and 1 or SMALL_TOP) or hasSteps and HEADER or TITLE_HEIGHT
     frame:SetWidth(width)
     StepWindow.DrawHeader(state, isUltra)
@@ -1065,13 +1079,13 @@ function StepWindow.PlaceOrigin(name, top)
     return top + ORIGIN_HEIGHT
 end
 
---- Strip that tells whom the player waits for. A click goes on without them.
+--- Strip about somebody of the group. A click does what stands at its end.
 ---@param top number
 ---@return number top  below it
 function StepWindow.PlaceWait(top)
-    local text = ns.Wait.Text()
+    local about = stripOf()
     local strip = StepWindow.wait
-    if not text then
+    if not about then
         if strip then
             strip:Hide()
         end
@@ -1092,30 +1106,34 @@ function StepWindow.PlaceWait(top)
         strip.icon:SetPoint("CENTER", strip, "LEFT", PADDING + ICON / 2, 0)
         strip.skip = Theme.Text(strip, "note", Theme.guide.accent)
         strip.skip:SetPoint("RIGHT", -PADDING, 0)
-        strip.skip:SetText(L.WAIT_SKIP)
         strip.text = Theme.Text(strip, "note", Theme.guide.hint)
         strip.text:SetPoint("LEFT", TEXT_LEFT, 0)
         strip.text:SetPoint("RIGHT", strip.skip, "LEFT", -GAP, 0)
         strip:SetScript("OnEnter", function()
             ns.Motion.Light(strip.wash, true)
             ns.Tip:SetOwner(strip, "ANCHOR_LEFT")
-            ns.Tip:AddLine(ns.Wait.Text() or "", unpack(Theme.guide.bright))
-            ns.Tip:AddLine(L.WAIT_HINT, unpack(Theme.guide.text))
+            ns.Tip:AddLine(strip.about.text, unpack(Theme.guide.bright))
+            ns.Tip:AddLine(strip.about.hint, unpack(Theme.guide.text))
             ns.Tip:Show()
         end)
         strip:SetScript("OnLeave", function()
             ns.Motion.Light(strip.wash, false)
             ns.Tip:Hide()
         end)
-        strip:SetScript("OnClick", function()
+        strip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        strip:SetScript("OnClick", function(_, button)
             ns.Tip:Hide()
-            ns.Wait.Skip()
+            local run = button == "RightButton" and strip.about.onDecline or strip.about.onClick
+            run()
             Settings.PlaySound("switch")
             StepWindow.Read()
         end)
         Floating.Forward(strip, StepWindow.frame)
     end
-    strip.text:SetText(text)
+    strip.about = about
+    strip.icon:SetTexture(Theme.Media(about.icon))
+    strip.skip:SetText(about.action)
+    strip.text:SetText(about.text)
     strip:SetWidth(Settings.Get("trackerWidth") - 2)
     strip:ClearAllPoints()
     strip:SetPoint("TOPLEFT", 1, -top)

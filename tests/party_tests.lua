@@ -13,7 +13,9 @@ end
 RXPNS.SaveGuideProgress = function(guide, step) RXPCData.guideProgress[guide.key] = { step = step, stepId = guide.steps[step].stepId } end
 RXPNS.GetGuideProgress = function(guide) local p = RXPCData.guideProgress[(guide or RXPNS.currentGuide).key] return p and p.step or 1, p and p.stepId end
 RXPNS.LoadGuide = function(_, guide) RXPNS.currentGuide = RXPNS.ProcessGuideTable(guide) end
-function UnitXP() return 0 end
+local XP, RESTED = 0, nil
+function UnitXP() return XP end
+function GetXPExhaustion() return RESTED end
 function UnitXPMax() return GF.Composer.Needed(PLAYER.level) end
 DONE, LOG = {}, {}
 RXPNS.IsOnQuest = function(id) return LOG[id] end
@@ -99,6 +101,54 @@ end
 P.OnEvent("PLAYER_ENTERING_WORLD") talk()
 be(bob) assert(P.members[1].hasAddon and P.members[1].hasData and P.members[1].level == 17) talk()
 be(ann) assert(P.members[1].hasAddon)
+do -- experience: seen by the other one, told now and then only, gone where it says nothing
+    local needed = UnitXPMax()
+    assert(P.members[1].experience == nil)
+    be(bob) XP, RESTED = UnitXPMax() * 0.634, UnitXPMax() * 0.4505 now = now + 6 P.Tell() talk()
+    be(ann) XP, RESTED = 0, nil
+    local seen = P.members[1].experience assert(math.abs(seen.share - 0.634) < 0.0011 and math.abs(seen.rested - 0.45) < 0.0011)
+    local G = GF.GroupWindow G.Create() G.Read()
+    local function bar() for i, line in ipairs(G.Lines()) do if line.experience then return line, G.rows[i], G.rows[i].badge end end end
+    local line, row, shown = bar()
+    assert(line.about[1] == GF.L.PARTY_TO_LEVEL:format(37, 16) and line.about[2] == GF.L.PARTY_RESTED:format(45), line.about[1])
+    assert(shown:IsShown() and tContains(row.about, line.about[1]) and row.badge.count.text == "15")
+    assert(math.abs(shown.reached.share - 0.634) < 0.0011 and shown.rested.share == 1 and shown.reached.left:IsShown())
+    row.scripts.OnEnter(row) row.scripts.OnLeave(row)
+    -- a new value is drawn although no text changed, and more rest than room stays inside
+    W.Receive("Bob Vale", "X1:1:1:900;1500") G.Read() line, row = bar()
+    assert(math.abs(shown.reached.share - 0.9) < 0.0011 and shown.rested.share == 1)
+    W.Receive("Bob Vale", "X1:1:1:200;100") G.Read() assert(not shown.reached.left:IsShown() and shown.reached.right.rotation > -math.pi and math.abs(shown.rested.share - 0.3) < 0.0011)
+    W.Receive("Bob Vale", "X1:1:1:999;0") line = bar() assert(line.about[1] == GF.L.PARTY_TO_LEVEL:format(1, 16) and line.about[2] == GF.L.PARTY_NOT_RESTED)
+    P.members[1].level = 60 assert(not bar()) G.Read() assert(shown.reached.share == 1 and shown.rested.share == 0) P.members[1].level = 15 assert(bar())
+    for _, bad in ipairs({ "-", "", "x;y", "12345;1", "5" }) do W.Receive("Bob Vale", "X1:1:1:" .. bad) assert(not bar(), bad) W.Receive("Bob Vale", "X1:1:1:5;5") end
+    -- not more often than every few seconds, and nothing at the highest level or if it is not shared
+    local function sent() RunTimers() local text for _, m in ipairs(wire) do text = m.text:match("^X%d+:1:1:(.*)$") or text end wire = {} return text end
+    now = now + 6 XP = needed * 0.2 P.Tell() assert(sent() == "200;0") local at = now
+    XP = needed * 0.3 now = at + 1 P.Tell() assert(not sent()) now = at + 7 P.Tell() assert(sent() == "300;0") now = now + 7 P.Tell() assert(not sent())
+    GF.Settings.Set("partyShare", false) now = now + 7 P.Tell() assert(sent() == "-") GF.Settings.Set("partyShare", true)
+    now = now + 7 P.Tell() assert(sent() == "300;0") ann.level = 60 now = now + 7 P.Tell() assert(sent() == "-") ann.level = 17
+    -- without GuideFusion the messages of Readycheck do, only from the group and never against what GuideFusion says
+    do
+        local bobs, RC, frame = P.members[1], GF.Readycheck, nil
+        -- only the frames of the second GuideFusion are in the list
+        local heard, theirs = {}, GF2.Readycheck local real = theirs.Receive
+        for _, f in ipairs(ALL_FRAMES) do if f.scripts.OnEvent then for i = 1, 8 do local _, up = debug.getupvalue(f.scripts.OnEvent, i) if up == theirs then frame = f end end end end
+        theirs.Receive = function(sender, message) heard[#heard + 1] = sender .. message end
+        for _, m in ipairs({ { "FQP", "a", "PARTY" }, { "FQP", "b", "GUILD" }, { "Other", "c", "PARTY" }, { "FQP", "d", "INSTANCE_CHAT" }, { "FQP", nil, "PARTY" } }) do
+            assert(frame, "no listener").scripts.OnEvent(frame, "CHAT_MSG_ADDON", m[1], m[2], m[3], "Bob") end
+        assert(table.concat(heard, ",") == "Boba,Bobd", table.concat(heard, ",")) theirs.Receive = real
+        local function hears(message, sender) RC.Receive(sender or "Bob-Vale", message) end
+        W.Receive("Bob Vale", "X1:1:1:-") hears("X|15|500|1000|250|0|3|16|-1") assert(bobs.tellsExperience and not bar(), "against the wish")
+        bobs.tellsExperience, bobs.hasAddon = nil, false
+        for _, bad in ipairs({ "X", "X|15", "X|15|a|b|c", "X|15|5|0|0", "Q|15|5|10|0", "" }) do hears(bad) assert(not bar(), bad) end
+        hears("X|15|500|1000|250|0", "Eve Moor") assert(not bar())
+        hears("X|15|500|1000|250|0|3|16|-1") local l = bar() assert(l.about[1] == GF.L.PARTY_TO_LEVEL:format(50, 16) and l.about[2] == GF.L.PARTY_RESTED:format(25))
+        local revision = P.revision hears("X|15|500|1000|250|0|2|16|-1") assert(P.revision == revision, "drawn for bags")
+        hears("X|15|2000|1000||0") assert(bobs.experience.share == 1 and bobs.experience.rested == 0)
+        W.Receive("Bob Vale", "X1:1:1:100;0") hears("X|15|500|1000|250") assert(bobs.experience.share == 0.1) bobs.hasAddon = true
+    end
+    XP, RESTED = 0, nil G.frame:Hide() now = now + 7 P.Tell() talk()
+end
 
 -- comparing: one of Ann's guides is unknown to Bob
 local barrens for _, ref in ipairs(all()) do if ref.name:find("Barrens") and not barrens then barrens = ref end end
@@ -276,7 +326,7 @@ do
         local d = assert(Y.Difference(P.members[1])) assert(tContains(d.theirs, more) and tContains(d.mine, less) and not d.isLength)
         assert(Y.ReasonOf(more) == GF.L.DIFF_CLASS)
         local line for _, l in ipairs(W1.Lines()) do if l.about then line = l end end
-        assert(line and line.icon == "alert" and table.concat(line.about, "|"):find(QD.Name(more), 1, true)) W1.Read()
+        assert(line and line.icon == "branch" and not line.side and not line.onClick and table.concat(line.about, "|"):find(QD.Name(more), 1, true)) W1.Read()
         for _, row in pairs(W1.rows) do if row.about then row.scripts.OnEnter(row) row.scripts.OnLeave(row) end end
         P.members[1].outline.guide = "00" assert(not Y.Difference(P.members[1])) P.members[1].outline = nil assert(not Y.Difference(P.members[1]))
         W.Receive("Ann Thorn", "D1:1:1:nonsense") W.Receive("Ann Thorn", "D1:1:1:" .. W.Pack("%;x;1")) assert(not P.members[1].outline)
@@ -342,6 +392,104 @@ do
     RXPNS.SetStep = realStep be(ann) A.CurrentTasks = real mine.Stop() talk() be(bob) assert(not Y.leader and not says(GF.L.SYNC_GO))
     W.Receive("Ann Thorn", "G1:1:1:%%%") W.Receive("Ann Thorn", "G1:1:1:;;;;") W.Receive("Ann Thorn", "N1:1:1:" .. ("q1,"):rep(60)) assert(#P.members[1].problems <= 5)
 end
+-- guides that lead to different places: whoever has the longer way can go along with the other one
+do
+    be(bob) wire = {} if GF.Sync.leader or GF.Sync.isLeader then GF.Sync.Stop() end be(ann) if GF.Sync.leader or GF.Sync.isLeader then GF.Sync.Stop() end talk()
+    local spots = { Ann = { wx = 0, wy = 0, instance = 1 }, Bob = { wx = 10, wy = 0, instance = 1 } }
+    local goals = { Ann = { wx = 50, wy = 0, instance = 1, mode = "walk", kind = "complete" }, Bob = { wx = 900, wy = 0, instance = 1, mode = "walk", kind = "accept" } }
+    local quest = GF.QuestData.AllIds()[1] local saved = {}
+    for _, who in ipairs({ ann, bob }) do be(who)
+        saved[who] = { GF.Trip.PlayerPoint, GF.Trip.OwnGoal, GF.World.Library, A.CurrentTasks, A.FindPlace, A.Place }
+        GF.Trip.PlayerPoint = function() return spots[who.name] end GF.Trip.OwnGoal = function() return goals[who.name] end
+        A.CurrentTasks = function() return { { kind = "c", id = quest } } end
+        A.Place = function() return { guide = who.guideSign, chapter = 1, line = 1, mark = "", step = 3, total = 9 } end
+        A.FindPlace = function(place) return place.guide == who.guideSign and { ahead = 0, isSame = true, text = "x" } or nil end
+        local library = GF.World.Library() local unit = setmetatable({ GetUnitWorldPosition = function() local s = spots[who == ann and "Bob" or "Ann"] if s then return s.wx, s.wy, s.instance end end }, { __index = library })
+        GF.World.Library = function() return unit end
+        GF.Settings.Set("trackerView", "compact") P.members[1].company, P.members[1].goal = nil, nil
+    end
+    ann.guideSign, bob.guideSign = "aa", "bb"
+    --- Everybody looks around for some seconds.
+    local function pass(seconds) for _ = 1, seconds do now = now + 1 for _, who in ipairs({ ann, bob }) do be(who) P.Tell() GF.Companion.Look() end now = now + 3 talk() end end
+    be(bob) local C, T, SW, G = GF.Companion, GF.Trip, GF.StepWindow, GF.GroupWindow G.Create()
+    if not SW.frame then SW.Create() end
+    pass(3) be(bob) assert(P.members[1].goal and P.members[1].goal.wx == 50 and P.members[1].goal.tasks[1].id == quest) assert(not C.offer, "too early")
+    pass(6) be(bob) assert(C.offer == P.members[1] and not C.name, "not offered") be(ann) assert(not GF.Companion.offer, "her own way is shorter") be(bob)
+    local L = GF.L SW.Read() assert(SW.wait:IsShown() and SW.wait.text.text == L.COMPANY_OFFER:format("Ann") and SW.wait.skip.text == L.COMPANY_GO)
+    SW.wait.scripts.OnEnter(SW.wait) SW.wait.scripts.OnLeave(SW.wait)
+    -- a right click: not now, until both were on the same way again
+    SW.wait.scripts.OnClick(SW.wait, "RightButton") assert(not C.offer and not C.name) pass(8) be(bob) assert(not C.offer, "asks again")
+    ann.guideSign = "bb" pass(2) ann.guideSign = "aa" pass(9) be(bob) assert(C.offer)
+    -- accepted: arrow and step window follow her, his own guide keeps its place
+    SW.Read() local texts = function() local t = {} for _, row in ipairs(SW.rows) do if row:IsShown() then t[#t + 1] = row.text.text end end return table.concat(t, "|") end
+    SW.wait.scripts.OnClick(SW.wait, "LeftButton") assert(C.name == "Ann Thorn" and T.Goal().wx == 50 and T.Goal().kind == "complete" and T.Purpose() == T.Goal())
+    SW.Read() assert(texts():find(L.COMPANY_WITH:format("Ann Thorn"), 1, true) and texts():find(GF.Sync.TaskText({ kind = "c", id = quest }), 1, true), texts())
+    assert(SW.wait.skip.text == L.COMPANY_END and SW.frame.count.text ~= "")
+    GF.Settings.Set("trackerView", "ultra") SW.Read() assert(texts():find("Ann Thorn", 1, true) and not SW.rows[1].onClick, "a click would finish the own step") GF.Settings.Set("trackerView", "compact")
+    -- her next goal, and she hears that he is with her
+    goals.Ann = { wx = 70, wy = 5, instance = 1, mode = "walk", kind = "complete" } pass(2) be(bob) assert(T.Goal().wx == 70)
+    be(ann) assert(P.members[1].company == "Ann Thorn" and not GF.Companion.CanStart(P.members[1]) and not GF.Companion.Start(P.members[1]))
+    GF.GroupWindow.Create() local with for _, line in ipairs(GF.GroupWindow.Lines()) do with = with or line.note == L.COMPANY_WITH_YOU end assert(with)
+    -- nothing known about her goal: to herself, and a few steps do not matter
+    goals.Ann = nil pass(2) be(bob) assert(T.Goal().wx == 0 and T.Goal().kind == "target") local node = T.Goal()
+    spots.Ann = { wx = 20, wy = 0, instance = 1 } pass(1) be(bob) assert(T.Goal() == node) spots.Ann = { wx = 60, wy = 0, instance = 1 } pass(1) be(bob) assert(T.Goal().wx == 60)
+    spots.Ann = nil pass(1) be(bob) assert(T.Goal() and not T.Goal().wx) T.Look() SW.Read() if not GF.Arrow.frame then GF.Arrow.Create() end GF.Arrow.Update(true) assert(texts():find(L.COMPANY_POSITION, 1, true))
+    spots.Ann, goals.Ann = { wx = 0, wy = 0, instance = 1 }, { wx = 50, wy = 0, instance = 1, mode = "walk", kind = "complete" }
+    -- on the same way again: his own guide takes over
+    pass(3) be(bob) assert(C.name) ann.guideSign = "bb" pass(8) be(bob) assert(not C.name and T.Goal().wx == 900, "does not go back") SW.Read() assert(not texts():find("Ann Thorn", 1, true) and not SW.wait:IsShown())
+    -- without asking, and back once the own way is shorter
+    ann.guideSign = "aa" GF.Settings.Set("partyCompanyAuto", true) pass(9) be(bob) assert(C.name == "Ann Thorn", "not by itself")
+    goals.Bob = { wx = 12, wy = 0, instance = 1, mode = "walk", kind = "accept" } spots.Bob = { wx = 400, wy = 0, instance = 1 } goals.Ann.wx = 900 pass(1)
+    goals.Ann = { wx = 900, wy = 0, instance = 1, mode = "walk", kind = "complete" } goals.Bob = { wx = 420, wy = 0, instance = 1, mode = "walk", kind = "accept" } pass(9) be(bob) assert(not C.name, "stays although it is farther")
+    GF.Settings.Set("partyCompanyAuto", false)
+    -- a click on her card does the same; both at once: one of them leads
+    G.Read() local head for i, line in ipairs(G.Lines()) do if line.member then head = head or i end end
+    G.rows[head].scripts.OnEnter(G.rows[head]) G.rows[head].scripts.OnClick(G.rows[head]) assert(C.name == "Ann Thorn")
+    be(ann) P.members[1].company = nil assert(GF.Companion.Start(P.members[1])) pass(3)
+    local count = 0 for _, who in ipairs({ ann, bob }) do be(who) count = count + (GF.Companion.name and 1 or 0) end assert(count == 1, "both follow each other: " .. count)
+    -- nonsense, not shared, and gone
+    be(bob) C.Stop() be(ann) GF.Companion.Stop() pass(2) be(bob)
+    for _, bad in ipairs({ "", "x", "1;2", "1;9999999;0;", "e;", "1;2;3;zz" }) do W.Receive("Ann Thorn", "T1:1:1:" .. bad) assert(not P.members[1].goal and not P.members[1].company, bad) end
+    be(ann) GF.Settings.Set("partyShare", false) pass(2) be(bob) assert(not P.members[1].goal) be(ann) GF.Settings.Set("partyShare", true) pass(2) be(bob) assert(P.members[1].goal)
+    assert(C.Start(P.members[1])) local members = P.members P.members = {} C.Look() assert(not C.name and T.Goal() == goals.Bob) P.members = members
+    assert(C.Start(P.members[1])) local online = UnitIsConnected UnitIsConnected = function() return false end for _ = 1, 29 do C.Look() end assert(C.name) C.Look() assert(not C.name) UnitIsConnected = online
+    -- the whole view says more than the compact one, even if all are at the same step
+    do
+        G = GF.GroupWindow local member = P.members[1] local before, tasks, place = member.experience, member.goal.tasks, member.place
+        member.experience = { share = 0.25, rested = 0 } member.goal.tasks = { { kind = "a", id = quest }, { kind = "t", id = quest } }
+        local shown = function() local t = {} for _, row in ipairs(G.rows) do if row:IsShown() then t[#t + 1] = row.text.text end end return table.concat(t, "|") end
+        GF.Settings.Set("partyView", "full") G.Read() local whole, height = shown(), G.frame:GetHeight()
+        assert(whole:find(L.PARTY_RISE:format(75, member.level + 1), 1, true) and whole:find(GF.Sync.TaskText({ kind = "t", id = quest }), 1, true), whole)
+        spots.Bob = { wx = 0, wy = 0, instance = 1 } spots.Ann = { wx = 0, wy = 324, instance = 1 } G.Read() assert(shown():find(L.PARTY_AWAY:format(L.YARDS:format(320)), 1, true), shown())
+        spots.Ann = { wx = 0, wy = 3, instance = 1 } G.Read() assert(shown():find(L.PARTY_NEAR, 1, true)) spots.Ann = { wx = 0, wy = 3, instance = 2 } G.Read() assert(not shown():find(L.PARTY_NEAR, 1, true))
+        GF.Settings.Set("partyView", "compact") assert(G.frame:GetHeight() < height - 20, "no difference") GF.Settings.Set("partyView", "full")
+        member.experience, member.goal.tasks, member.place = before, tasks, place
+    end
+    -- never too high: four others with much to say
+    do
+        be(bob) G = GF.GroupWindow local real, place, leader, problems = P.members, GF.Sync.place, GF.Sync.leader, GF.Sync.problems
+        P.members = {} for i = 1, 4 do P.members[i] = { name = "Name " .. i, shown = "Name" .. i, unit = "party1", class = "MAGE", level = 40, hasAddon = true, tasks = 1, tasksDone = 0,
+            place = { guide = "bb", step = 1, total = 9 }, problems = { "q1", "q2", "q3" }, experience = { share = 0.5, rested = 0 } } end
+        GF.Sync.leader, GF.Sync.place, GF.Sync.problems = "Name 1", { guide = "bb", step = 1, total = 9 }, { "q1", "q2", "q3" }
+        local guideRef = GF.Sync.GuideRef GF.Sync.GuideRef = function() return {} end
+        G.signature = nil G.Read() assert(G.frame:GetHeight() <= 350, "too high: " .. G.frame:GetHeight())
+        local heads, told = 0, false for _, row in ipairs(G.rows) do if row:IsShown() and row.badge:IsShown() then heads = heads + 1 told = told or tContains(row.about, GF.Sync.Describe("q1")) row.scripts.OnEnter(row) row.scripts.OnLeave(row) end end
+        assert(heads == 4 and told, "what is left out is told nowhere")
+        -- three views: each lower than the one before, everybody in each of them, and the menu by a right click
+        local heights = {} for _, view in ipairs({ "full", "compact", "ultra" }) do
+            GF.Settings.Set("partyView", view) heights[#heights + 1] = G.frame:GetHeight()
+            local names, notes = 0, 0 for _, row in ipairs(G.rows) do if row:IsShown() and row.badge:IsShown() then names = names + 1 notes = notes + (row.note:IsShown() and 1 or 0) row.scripts.OnEnter(row) row.scripts.OnLeave(row) end end
+            assert(names == 4 and notes == (view == "ultra" and 0 or 4), view) assert(G.frame.title:IsShown() == (view ~= "ultra") and G.cards[1]:IsShown() == (view ~= "ultra"))
+        end
+        assert(G.frame.tab:IsShown() and G.frame.tab.side) G.frame.tab.button.scripts.OnEnter(G.frame.tab.button) G.frame.tab.button.scripts.OnLeave(G.frame.tab.button) G.frame.tab.button.scripts.OnClick(G.frame.tab.button) assert(G.menu.shade:IsShown()) G.menu:Hide()
+        assert(heights[1] >= heights[2] and heights[2] > heights[3] and heights[3] <= 160, table.concat(heights, " "))
+        G.rows[1].scripts.OnClick(G.rows[1], "RightButton") assert(G.menu.shade:IsShown() and #G.menu.rows == 5) G.menu.rows[3].onClick() assert(GF.Settings.Get("partyView") == "full" and G.frame.title:IsShown() and not G.frame.tab:IsShown()) G.menu:Hide()
+        P.members = { P.members[2] } GF.Sync.leader = "Somebody" G.signature = nil G.Read() local all = 0 for _, row in ipairs(G.rows) do all = all + (row:IsShown() and 1 or 0) end assert(all > 4, "leaves out although there is room")
+        GF.Sync.GuideRef = guideRef P.members, GF.Sync.place, GF.Sync.leader, GF.Sync.problems = real, place, leader, problems G.signature = nil G.Read()
+    end
+    for _, who in ipairs({ ann, bob }) do be(who) local s = saved[who] GF.Trip.PlayerPoint, GF.Trip.OwnGoal, GF.World.Library, A.CurrentTasks, A.FindPlace, A.Place = unpack(s) end
+    print("  company: ok")
+end
 be(ann)
 -- a stranger, or somebody who keeps to themselves
 W.Receive("Eve Moor", "H1:1:1:1;60;1;0") assert(#P.members == 1) W.Receive("Bob Vale", "Z1:1:1:") W.Receive("Bob Vale", "R1:9999:3:x") W.Receive("Bob Vale", "S1:1:1:%%%")
@@ -350,3 +498,69 @@ GF.Settings.Set("partyShare", false) P.Tell() talk() be(bob) assert(P.members[1]
 be(ann) assert(R.LowestLevel() == 15) inGroup = false P.OnEvent("GROUP_ROSTER_UPDATE") assert(R.LowestLevel() == nil and #P.members == 0) inGroup = true
 assert(longest <= 255)
 print("  group: ok")
+
+-- The group window rests with the guide, unless the player wants to keep it.
+do
+    local G, S, SW = GF.GroupWindow, GF.Settings, GF.StepWindow
+    local real, members = SW.isSmall, GF.Party.members
+    GF.Party.members = { { name = "Eins A", shown = "Eins", class = "MAGE", level = 20, hasAddon = true, tasks = 0, tasksDone = 0, problems = {} } }
+    if not G.frame then G.Create() end
+    assert(S.Get("partyPause") == true)
+    SW.isSmall = false G.Read() assert(G.frame:IsShown())
+    SW.isSmall = true G.Read() assert(not G.frame:IsShown(), "shown while paused")
+    S.Set("partyPause", false) G.Read() assert(G.frame:IsShown(), "should stay")
+    S.Set("partyPause", true) SW.isSmall = real GF.Party.members = members G.Read()
+end
+
+-- The setup: comes once to new players, waits for the end of a fight, reopens on demand.
+do
+    local U, S, A = GF.Setup, GF.Settings, C_AddOns
+    local loaded, info, enable, reload = rawget(A, "IsAddOnLoaded"), rawget(A, "GetAddOnInfo"), rawget(A, "EnableAddOn"), ReloadUI
+    local states, enabled, reloads = { QuestieDB = "on", RXPGuides = "on", Polestar = "DISABLED", Polestar_Guides = "DEP_DISABLED" }, {}, 0
+    A.IsAddOnLoaded = function(name) return states[name] == "on" end
+    A.GetAddOnInfo = function(name) if not states[name] then return nil end return name, name, "", false, states[name] end
+    A.EnableAddOn = function(name) enabled[name] = true end
+    ReloadUI = function() reloads = reloads + 1 end
+    assert(U.StateOf(U.ADDONS[1]) == "on" and U.StateOf(U.ADDONS[3]) == "off" and U.StateOf(U.ADDONS[4]) == "missing")
+    states.Polestar_Guides = nil assert(U.StateOf(U.ADDONS[3]) == "missing") states.Polestar_Guides = "DISABLED"
+    states.QuestieDB = "INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[1]) == "blocked") states.QuestieDB = "on"
+
+    GuideFusionDB.setup = nil U.OnLoaded(false) assert(not U.IsWanted())
+    GuideFusionDB.setup = nil U.OnLoaded(true) assert(U.IsWanted())
+    MOCK_COMBAT = true U.OnLogin() table.remove(TIMERS)() assert(not (U.frame and U.frame:IsShown()), "in the way of a fight")
+    MOCK_COMBAT = false RunTimers() assert(U.frame and U.frame:IsShown() and U.page == 1)
+    assert(not U.frame.back:IsShown() and U.frame.skip:IsShown())
+    assert(U.LogoOf(U.ADDONS[2]) and U.LogoOf(U.ADDONS[4]) == nil)
+    assert(U.frame:GetFrameStrata() == "FULLSCREEN_DIALOG" and U.frame.cover:GetFrameLevel() < U.frame:GetFrameLevel())
+    local onEvent = U.frame.scripts.OnEvent
+    onEvent(U.frame, "PLAYER_REGEN_DISABLED") assert(not U.frame:IsShown())
+    onEvent(U.frame, "PLAYER_REGEN_ENABLED") assert(U.frame:IsShown())
+    for i = 2, #U.PAGES do U.frame.next:Click() assert(U.page == i and U.contents[i]:IsShown() and not U.contents[i - 1]:IsShown()) end
+    assert(U.frame.next.label:GetText() == GF.L.SETUP_DONE and not U.frame.skip:IsShown())
+    for _, view in ipairs({ "ultra", "compact", "full" }) do S.Set("trackerView", view) S.Set("partyView", view) end
+    S.Set("arrowStyle", "simple") U.Refresh() S.Set("arrowStyle", "crystal") U.Refresh()
+    U.frame.back:Click() assert(U.page == #U.PAGES - 1)
+    U.Finish(false) assert(not U.IsWanted() and not U.frame:IsShown() and reloads == 0)
+
+    U.Open() assert(U.frame:IsShown() and U.page == 1)
+    U.Enable(U.ADDONS[3]) assert(enabled.Polestar and enabled.Polestar_Guides and not enabled.Polestar_Guides_Horde and U.needsReload)
+    U.ShowPage(#U.PAGES) assert(U.frame.next.label:GetText() == GF.L.SETUP_RELOAD)
+    -- The guides are read meanwhile, in steps; closing stops it.
+    U.frame:Hide() RunTimers()
+    local index, status = GuideFusionDB.dungeons, U.frame.status
+    local total = #GF.Sources.GetGuides() assert(total > 1)
+    GuideFusionDB.dungeons = nil U.Open()
+    assert(U.isChecking and status.bar:IsShown() and status.text:GetText() == GF.L.SETUP_CHECKING:format(total - #GF.DungeonIndex.Pending(GF.Sources.GetGuides()), total))
+    U.frame:Hide() assert(not U.isChecking) RunTimers() assert(GuideFusionDB.dungeons == nil, "read on after closing")
+    U.Open() RunTimers()
+    assert(not U.isChecking and not status.bar:IsShown() and status.icon:IsShown() and status.text:GetText() == GF.L.SETUP_CHECKED:format(total))
+    assert(next(GuideFusionDB.dungeons) and #GF.DungeonIndex.Pending(GF.Sources.GetGuides()) == 0)
+    local getGuides = GF.Sources.GetGuides
+    GF.Sources.GetGuides = function() return {} end U.Check() assert(status.text:GetText() == GF.L.SETUP_NO_GUIDES)
+    GF.Sources.GetGuides, GuideFusionDB.dungeons = getGuides, index
+
+    U.frame.close:Click() assert(reloads == 0 and not U.frame:IsShown())
+    U.Open() U.Finish(true) assert(reloads == 1)
+    U.needsReload, U.enabled = false, nil
+    A.IsAddOnLoaded, A.GetAddOnInfo, A.EnableAddOn, ReloadUI = loaded, info, enable, reload
+end

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.35.0
+
+- After the first installation a setup leads through five short pages: the addons that belong to GuideFusion, step window,
+  group window, route and arrow, each with an example that follows your choice. An addon that is only switched off can be
+  switched on there. It dims the rest of the screen and steps aside in a fight. Meanwhile
+  your guides are checked in the background, so the lists are complete sooner. `/gf install` or the button in the settings (main window) opens it again. Whoever already used
+  GuideFusion is not asked.
+- Ways into caves that the walking maps know only in part end as close to the goal as they can. Before, there was no way at
+  all, as to the Ancient Egg in Jintha'Alor.
+- When you are dead, the arrow turns red, and arrow, minimap and world map lead you back to your corpse, also while the
+  guide is paused. Spirits get a way of their own: across water and without flights or ships.
+- The group window hides while the guide is paused. An option keeps it.
+- Buttons that are only a sign light up with round corners, like all others.
+- You can accompany somebody of your group whose guide leads elsewhere. Arrow, maps and step window then show where they
+  go, while your own guide waits, and takes over again once you are on the same way. If their goal is much closer than
+  yours, the step window proposes it; an option does it without asking. A click on their card in the group window works
+  as well, also for those without GuideFusion: then the arrow leads to them.
+- The group window has a new look with a card for each member, and says things only once.
+- The group window has three views like the step window: everything with distance, way to the next level and all tasks,
+  only the step of each member, or one line for each. Its new menu button or a right click changes them.
+- The ring around the level fills with the experience of everyone below level 60, dimmer where they are rested. Point at it to see how much is left to the
+  next level and how rested they are. The others need this version for it, with "Share my progress" on, or the addon
+  Readycheck, whose messages to the group are read for the time being.
+
 ## 0.34.1
 
 - First version that is not marked as an alpha, so that it can be found and installed like any other addon. The addon is

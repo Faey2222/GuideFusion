@@ -21,7 +21,18 @@ BINDING_NAME_GUIDEFUSION_TARGETS = ns.L.SERVICES
 
 SLASH_GUIDEFUSION1 = "/gf"
 SLASH_GUIDEFUSION2 = "/guidefusion"
-SlashCmdList.GUIDEFUSION = GuideFusion_Toggle
+SlashCmdList.GUIDEFUSION = function(text)
+    local command = strtrim(text or ""):lower()
+    if command == "install" or command == "install check" then
+        if command == "install check" then
+            ns.DungeonIndex.Forget()
+            ns.Setup.isChecking = false -- also while it is just at it
+        end
+        ns.Setup.Open()
+    else
+        GuideFusion_Toggle()
+    end
+end
 
 local FOLLOW_SECONDS = 0.3
 -- RestedXP restores its guide a moment after the login.
@@ -55,7 +66,8 @@ loader:SetScript("OnEvent", function(self, event, name)
         C_Timer.After(LOGIN_SECONDS * 2, function()
             ns.Progress.Read(ns.Advisor.Unread(ns.Sources.GetGuides(), UnitLevel("player")))
         end)
-        if ns.Settings.Get("openOnLogin") then
+        ns.Setup.OnLogin()
+        if ns.Settings.Get("openOnLogin") and not ns.Setup.IsWanted() then
             C_Timer.After(LOGIN_SECONDS, function()
                 if not (ns.MainWindow.frame and ns.MainWindow.frame:IsShown()) then
                     ns.MainWindow:Toggle()
@@ -69,6 +81,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     end
     self:UnregisterEvent("ADDON_LOADED")
     GuideFusionDB = GuideFusionDB or {}
+    ns.Setup.OnLoaded(next(GuideFusionDB) == nil)
     for _, source in ipairs(ns.Sources.list) do
         source.OnGuideChanged(function()
             ns.Sources.Notice(source)

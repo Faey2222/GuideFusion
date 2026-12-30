@@ -29,11 +29,12 @@ local function isSame(a, b)
     return a.guide == b.guide and a.chapter == b.chapter and a.line == b.line and a.mark == b.mark and a.step == b.step
 end
 
---- Members who can still catch up: those with a task they can never do are not waited for.
+--- Members who can still catch up: those with a task they can never do are not waited for, nor those
+--- who go along with somebody and leave their own guide alone.
 ---@param member GFPartyMember
 ---@return boolean
 local function isAwaited(member)
-    if not (member.hasAddon and member.place) or not ns.Plain(UnitIsConnected(member.unit)) then
+    if not (member.hasAddon and member.place) or member.company or not ns.Plain(UnitIsConnected(member.unit)) then
         return false
     end
     for _, problem in ipairs(member.problems or {}) do

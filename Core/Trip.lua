@@ -9,7 +9,9 @@ local Shape = ns.Shape
 ---@class GFTrip
 ---@field legs GFTripLeg[]
 ---@field stops GFTripStop[]     the goals, the current one first
+---@field corpse GFNode|nil      the character is dead, nothing else matters then
 ---@field target GFNode|nil      picked by the player
+---@field company GFNode|nil     where somebody goes whom the player accompanies
 ---@field revision number  grows with every change
 local Trip = { legs = {}, stops = {}, revision = 0 }
 ns.Trip = Trip
@@ -82,6 +84,7 @@ Trip.PlayerPoint = playerPoint
 local function isWanted()
     return Settings.Get("minimapRoute") or Settings.Get("worldRoute") or Settings.Get("arrow")
 end
+Trip.IsWanted = isWanted
 
 --- Mere waypoints and several things to do at one place do not count as further goals.
 ---@return number|nil  last node that is shown
@@ -111,14 +114,26 @@ end
 --- Where the player has to go now.
 ---@return GFNode|nil
 function Trip.Goal()
-    return Trip.target or detour or aim or journey and goal and journey.nodes[goal] or nil
+    return Trip.corpse or Trip.target or Trip.company or Trip.OwnGoal()
+end
+
+--- Where the player's own guide leads, whatever else has the lead at the moment.
+---@return GFNode|nil
+function Trip.OwnGoal()
+    return detour or aim or journey and goal and journey.nodes[goal] or nil
+end
+
+--- Whether something else than the next step of the guide has the lead.
+---@return boolean
+local function isLedAside()
+    return Trip.corpse ~= nil or Trip.target ~= nil or Trip.company ~= nil or detour ~= nil
 end
 
 --- What the player goes there for: waypoints on the way say nothing about it.
 ---@return GFNode|nil
 function Trip.Purpose()
-    if Trip.target or detour or not (journey and goal) then
-        return Trip.target or detour or aim
+    if isLedAside() or not (journey and goal) then
+        return Trip.Goal()
     end
     if aim and aim.title then
         return aim
@@ -235,7 +250,7 @@ local function rebuild(player)
         end
         stops[#stops + 1] = { node = current, isCurrent = #stops == 0 }
     end
-    if journey and goal and not Trip.target and not detour then
+    if journey and goal and not isLedAside() then
         for i = goal + 1, lastAhead() do
             local from, to = journey.nodes[i - 1], journey.nodes[i]
             if to.kind ~= "path" then
@@ -293,6 +308,16 @@ local function findApproach(player)
             rebuild(playerPoint())
         end
     end
+    if target == Trip.corpse then
+        -- Spirits take no flight and no ship. Without a known way the arrow points straight there.
+        if yards and Router.HasMap(player.instance) then
+            cancelApproach = Router.Find(player, target, function(points)
+                local path = points and Journey.MakePath(player, target, points)
+                finish(path and { { mode = "walk", points = path.points } } or nil)
+            end, true)
+        end
+        return
+    end
     if yards and yards <= NEAR_YARDS and Router.HasMap(player.instance) then
         cancelApproach = Router.Find(player, target, function(points)
             local path = points and Journey.MakePath(player, target, points)
@@ -334,7 +359,7 @@ local function restart(isShown)
     if player and Trip.Goal() then
         findApproach(player)
     end
-    if isShown and goal and not Trip.target and not detour then
+    if isShown and goal and not isLedAside() then
         findLeg(goal + 1)
     end
 end
@@ -344,6 +369,17 @@ end
 function Trip.SetTarget(target)
     Trip.target = target
     restart(true)
+end
+
+--- Leads to where somebody else goes, nil goes back to the guide.
+---@param node GFNode|nil
+function Trip.SetCompany(node)
+    if node ~= Trip.company then
+        Trip.company = node
+        if not Trip.corpse then
+            restart(true)
+        end
+    end
 end
 
 --- The next place to walk to: where a flight or ship starts, or the goal itself.
@@ -546,11 +582,16 @@ end
 
 --- Keeps the way up to date while the player moves.
 function Trip.Look()
+    local player = playerPoint()
+    local corpse = ns.Corpse.Read(player)
+    if corpse ~= Trip.corpse then
+        Trip.corpse = corpse
+        restart(isWanted())
+    end
     local current = Trip.Goal()
     if not current or not isWanted() then
         return
     end
-    local player = playerPoint()
     if not player then
         if #Trip.stops > 0 then
             Trip.legs, Trip.stops, Trip.revision = {}, {}, Trip.revision + 1
@@ -558,7 +599,7 @@ function Trip.Look()
         lastPlayer = nil
         return
     end
-    local yards = Trip.target and Journey.Distance(player, current)
+    local yards = Trip.target and not Trip.corpse and Journey.Distance(player, current)
     if yards and yards < ARRIVED_YARDS then
         Settings.PlaySound("arrived")
         Trip.SetTarget(nil)

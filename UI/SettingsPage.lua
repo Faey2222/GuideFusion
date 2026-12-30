@@ -22,6 +22,7 @@ local SWITCH_WIDTH, SWITCH_HEIGHT, SWATCH = 38, 38, 20
 local TAB_HEIGHT, TAB_PADDING = 28, 10
 local ACTION_WIDTH, CONTROL_GAP = 130, 16
 local PREVIEW_HEIGHT, FRAME_SECONDS = 118, 1 / 30
+Page.PREVIEW_HEIGHT = PREVIEW_HEIGHT
 local PARCHMENT = { 0.62, 0.52, 0.36, 1 } -- until the map is there
 -- The preview shows real ways, as the router finds them through Elwynn Forest for either setting: from the
 -- Westbrook Garrison past Goldshire to a task in the east, then on to the Eastvale Logging Camp.
@@ -183,6 +184,7 @@ end
 ---@type table<string, fun()>
 local ACTIONS = {
     windowSize = function() ns.Placement.SetScale(ns.MainWindow.frame, 1) end,
+    setup = function() ns.Setup.Open() end,
 }
 
 ---@param parent Frame|table
@@ -287,6 +289,8 @@ local function addPreview(parent, width, top)
     end
 end
 
+Page.AddPreview = addPreview
+
 --- Greys out what does nothing right now and says why.
 ---@param row Frame|table
 ---@param item GFSetting
@@ -350,6 +354,23 @@ local function addRow(card, item, width, top, refreshers)
     return height
 end
 
+--- A card with one line for each setting. The caller puts it in its place.
+---@param parent Frame|table
+---@param items GFSetting[]
+---@param width number
+---@param refreshers fun()[]  gets what shows the stored values
+---@return Frame|table
+function Page.NewCard(parent, items, width, refreshers)
+    local card = CreateFrame("Frame", nil, parent)
+    Theme.Card(card, Theme.colors.quiet)
+    local height = 0
+    for _, item in ipairs(items) do
+        height = height + addRow(card, item, width, height, refreshers)
+    end
+    card:SetSize(width, height)
+    return card
+end
+
 ---@param definition GFSettingPage
 ---@return table
 function Page:Build(definition)
@@ -374,15 +395,9 @@ function Page:Build(definition)
     ---@param items GFSetting[]
     local function addCard(key, items)
         addHeading(key)
-        local card = CreateFrame("Frame", nil, body)
-        Theme.Card(card, Theme.colors.quiet)
+        local card = Page.NewCard(body, items, self.width, refreshers)
         card:SetPoint("TOPLEFT", 0, -top)
-        local height = 0
-        for _, item in ipairs(items) do
-            height = height + addRow(card, item, self.width, height, refreshers)
-        end
-        card:SetSize(self.width, height)
-        top = top + height + CARD_GAP
+        top = top + card:GetHeight() + CARD_GAP
     end
     for _, group in ipairs(definition.groups) do
         local items = Settings.Shown(group)

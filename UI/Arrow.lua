@@ -12,7 +12,7 @@ local SIZE, WIDTH, TEXT_GAP = 54, 240, 4
 local TEXT_SECONDS = 0.2
 -- Radians. Less cannot be seen.
 local SMALLEST_TURN = 0.002
--- The crystal has colours of its own and a second picture in bronze, the simple arrow is tinted.
+-- The crystal has colours of its own and more pictures in bronze and red, the simple arrow is tinted.
 ---@type table<string, { media: string, size: number }>
 local STYLES = {
     crystal = { media = "arrow-crystal", size = 64 },
@@ -92,7 +92,9 @@ function Arrow.Create()
     frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     frame:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
-            Trip.SetTarget(nil)
+            if not Trip.corpse then
+                Trip.SetTarget(nil)
+            end
         else
             ns.MainWindow:Toggle()
         end
@@ -102,7 +104,7 @@ function Arrow.Create()
         if goal then
             ns.Tip:SetOwner(frame, "ANCHOR_RIGHT")
             Theme.AddNodeLines(ns.Tip, goal)
-            ns.Tip:AddLine(Trip.target and L.ARROW_TARGET_HINT or L.ARROW_HINT, unpack(Theme.guide.muted, 1, 3))
+            ns.Tip:AddLine(Trip.target and not Trip.corpse and L.ARROW_TARGET_HINT or L.ARROW_HINT, unpack(Theme.guide.muted, 1, 3))
             ns.Tip:Show()
         end
     end)
@@ -146,13 +148,50 @@ local function directionColor(turn)
     return r / brightest, g / brightest, b / brightest
 end
 
+--- Gives an arrow the chosen shape.
+---@param frame Frame|table  with arrow and shadow
+function Arrow.Dress(frame)
+    local style = STYLES[Settings.Get("arrowStyle")]
+    frame.shadow:SetTexture(Theme.Media(style.media .. "-halo"))
+    frame.arrow:SetSize(style.size, style.size)
+    frame.shadow:SetSize(style.size * 1.3, style.size * 1.3)
+end
+
+--- Picture and colour of an arrow that points somewhere.
+---@param frame Frame|table
+---@param turn number
+---@param isDead boolean|nil  red, wherever it points
+local function tint(frame, turn, isDead)
+    local style = Settings.Get("arrowStyle")
+    local tone = isDead and "-red" or Theme.isForeign and "-bronze" or ""
+    local media = STYLES[style].media .. (style == "crystal" and tone or "")
+    if frame.media ~= media then
+        frame.media = media
+        frame.arrow:SetTexture(Theme.Media(media))
+    end
+    if style == "simple" and isDead then
+        frame.arrow:SetVertexColor(unpack(Theme.kinds.corpse))
+    elseif style == "simple" then
+        frame.arrow:SetVertexColor(directionColor(turn))
+    else
+        frame.arrow:SetVertexColor(1, 1, 1)
+    end
+end
+
+--- Lets an arrow point somewhere, for examples.
+---@param frame Frame|table  with arrow and shadow
+---@param turn number  radians against the clock
+function Arrow.Turn(frame, turn)
+    frame.arrow:SetRotation(turn)
+    frame.shadow:SetRotation(turn)
+    tint(frame, turn)
+end
+
 function Arrow.Refresh()
     if Arrow.frame then
         Floating.Scale(Arrow.frame)
         local style, frame = STYLES[Settings.Get("arrowStyle")], Arrow.frame
-        frame.shadow:SetTexture(Theme.Media(style.media .. "-halo"))
-        frame.arrow:SetSize(style.size, style.size)
-        frame.shadow:SetSize(style.size * 1.3, style.size * 1.3)
+        Arrow.Dress(frame)
         frame.way:SetPoint("TOP", frame, "BOTTOM", 0, -TEXT_GAP - (style.size - SIZE) / 2)
         Arrow.frame.way:SetShown(Settings.Get("arrowText") or Settings.Get("arrowTime"))
         Arrow.frame.goal:SetShown(Settings.Get("arrowText"))
@@ -193,7 +232,8 @@ function Arrow.Update(withText, elapsed)
     local goal = Settings.Get("arrow") and (riding or Trip.Waypoint())
     local player = goal and Trip.PlayerPoint()
     local facing = player and ns.Plain(GetPlayerFacing())
-    local isHidden = not (goal and player and facing) or ns.StepWindow.isSmall or Settings.Get("arrowCombat") and InCombatLockdown()
+    local isHidden = not (goal and player and facing)
+        or not Trip.corpse and (ns.StepWindow.isSmall or Settings.Get("arrowCombat") and InCombatLockdown())
     if isHidden then
         frame:Hide()
         shownWay, shownFacing = nil, nil
@@ -238,22 +278,14 @@ function Arrow.Update(withText, elapsed)
             frame.arrow:SetRotation(turn)
             frame.shadow:SetRotation(turn)
         end
-        local style = Settings.Get("arrowStyle")
-        local media = STYLES[style].media .. (style == "crystal" and Theme.isForeign and "-bronze" or "")
-        if frame.media ~= media then
-            frame.media = media
-            frame.arrow:SetTexture(Theme.Media(media))
-        end
-        if style == "simple" then
-            frame.arrow:SetVertexColor(directionColor(turn))
-        else
-            frame.arrow:SetVertexColor(1, 1, 1)
-        end
+        tint(frame, turn, goal == Trip.corpse)
     end
     if withText then
         frame.goal:SetText(Arrow.GoalText(goal ~= Trip.Goal() and goal or Trip.Purpose() or goal))
         if isElsewhere then
             frame.way:SetText(RIDES[goal.mode] and L["MODE_" .. goal.mode] or L.FAR_AWAY)
+        elseif hasArrived and goal == Trip.corpse then
+            frame.way:SetText(goal.isReleased and L.CORPSE_REVIVE or L.CORPSE_RELEASE)
         elseif hasArrived then
             frame.way:SetText(goal.kind == "travel" and L["MODE_" .. goal.mode] or L.ARRIVED)
         else

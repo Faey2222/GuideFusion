@@ -303,3 +303,27 @@ do
     openByButton(first) assert(anyArrow() == first, "nobody leads")
     D.Build, geterrorhandler = build, handler
 end
+
+-- A cave under a mountain the walking maps know only in part: the way ends as close as it gets, and whoever is
+-- already behind that is not sent out again. Plateaus that need a lift stay without a way on foot.
+do
+    local function at(map, x, y)
+        local wx, wy, instance = GF.Geo.ToWorld(map, x / 100, y / 100)
+        return { map = map, wx = wx, wy = wy, instance = instance }
+    end
+    local function find(from, to)
+        local found GF.Router.Find(from, to, function(points) found = points end) RunTimers() return found
+    end
+    if PLAYER.faction == "Alliance" then
+        local egg = at(1425, 57.6, 86.8)
+        for _ = 1, 2 do
+            local way = assert(find(at(1425, 65, 75), egg), "no way to the ancient egg")
+            local left = GF.Journey.Distance(way[#way], egg)
+            assert(left < 50, "ends too far away: " .. left)
+        end
+        assert(#find(at(1425, 57.6, 86), egg) == 1, "sent out of the cave")
+        assert(GF.Journey.Distance(find(at(1425, 57.6, 86), at(1425, 65, 75))[1], egg) < 50, "comes out elsewhere")
+    else
+        assert(find(at(1412, 47, 60), at(1456, 70.2, 33.6)) == nil, "ends below Thunder Bluff")
+    end
+end

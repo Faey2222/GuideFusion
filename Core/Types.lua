@@ -3,7 +3,7 @@
 -- translated into these types; UI and logic never touch a source addon directly.
 
 ---@alias GFTravelMode "walk"|"fly"|"hearth"|"ship"|"death"
----@alias GFNodeKind "path"|"accept"|"complete"|"turnin"|"travel"|"dungeon"|"target"
+---@alias GFNodeKind "path"|"accept"|"complete"|"turnin"|"travel"|"dungeon"|"target"|"corpse"
 
 ---@class GFNode
 ---@field map number            uiMapID of the zone
@@ -14,6 +14,7 @@
 ---@field instance number|nil   continent (instance) of the world coordinate
 ---@field mode GFTravelMode     how this node is reached from the previous one
 ---@field kind GFNodeKind
+---@field isReleased boolean|nil  corpse: the spirit is on its way already
 ---@field step number           step index inside its chapter
 ---@field chapter number        index into GFJourney.chapters
 ---@field uid number|nil        step id of the guide addon, in own routes GFStep.uid
@@ -104,6 +105,7 @@
 ---@field map number|nil       zone of the current step
 ---@field problem string|nil   why the guide does not go on by itself
 ---@field Repair fun()|nil
+---@field isCompany boolean|nil  somebody else's step, see GFCompanion
 
 --- A flight master.
 ---@class GFFlightPoint: GFPathPoint

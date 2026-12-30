@@ -17,6 +17,8 @@ ns.RoutePainter = Painter
 ---@field mode GFTravelMode
 ---@field isCurrent boolean
 ---@field isFromPlayer boolean|nil
+---@field isForeign boolean|nil     along a guide of another addon
+---@field isToCorpse boolean|nil
 
 ---@class GFRouteLook
 ---@field style "line"|"dots"|"sparkle"
@@ -400,7 +402,7 @@ end
 ---@param x2 number
 ---@param y2 number
 function Painter:Part(path, look, x1, y1, x2, y2)
-    local color, alpha = Theme.LegColor(path.mode, path.isForeign), look.alpha * (path.isCurrent and 1 or look.later)
+    local color, alpha = Theme.LegColor(path.mode, path.isForeign, path.isToCorpse), look.alpha * (path.isCurrent and 1 or look.later)
     if look.shadow > 0 then
         self:Stroke(self.shadows, x1, y1, x2, y2, look.width + SHADOW_EDGE, Theme.colors.shade, alpha * look.shadow, "line-shadow")
     end
@@ -495,7 +497,7 @@ function Painter:DrawMarks(paths, count, look, face, time)
     local width, bright, shade = look.width, Theme.colors.bright, Theme.colors.shade
     for i = 1, count do
         local path = paths[i]
-        local color = Theme.LegColor(path.mode, path.isForeign)
+        local color = Theme.LegColor(path.mode, path.isForeign, path.isToCorpse)
         local alpha = look.alpha * (path.isCurrent and 1 or look.later)
         local phase = path.isCurrent and flow or 0
         if path.mode ~= "walk" then

@@ -333,6 +333,46 @@ local oldPosition = hbd.GetPlayerWorldPosition
 hbd.GetPlayerWorldPosition = function() return SECRET, SECRET, SECRET end assert(T.PlayerPoint() == nil)
 hbd.GetPlayerWorldPosition, GetPlayerFacing = oldPosition, oldFacing
 GetUnitSpeed = function() return 0 end A.Update(true) T.Look() RunTimers()
+-- dead: red, back to the corpse, whatever else is wanted; then the guide goes on
+do
+    local red, home, goal = GF.Theme.kinds.corpse, PLAYER_AT, T.Goal()
+    local function look() clock = clock + 10 T.Look() RunTimers() T.Look() A.Update(true) O.DrawMinimap() end
+    look() local died = T.PlayerPoint()
+    MOCK_DEAD = "body" look()
+    assert(T.corpse and T.Goal() == T.corpse and GF.Journey.Distance(T.corpse, died) == 0)
+    assert(A.frame.showsSign and A.frame.way.text == GF.L.CORPSE_RELEASE, A.frame.way.text)
+    MOCK_DEAD, PLAYER_AT = "ghost", { home[1] + 300, home[2] + 150, home[3] } look()
+    assert(T.corpse.isReleased and GF.Journey.Distance(T.corpse, died) == 0)
+    assert(not A.frame.showsSign and A.frame.media:find("%-red$") and A.frame.goal.text == GF.L.KIND_corpse, A.frame.media)
+    assert(#T.legs == 1 and T.legs[1].isFromPlayer and #T.stops == 1, "ways of the guide are in the way")
+    assert(GF.Theme.LegColor("walk", true, true) == red)
+    do -- the lines on the minimap are really drawn in red
+        local painter, seen, others = getmetatable(GF.RoutePainter.New(CreateFrame("Frame", nil, UIParent))).__index, 0, 0
+        local stroke = painter.Stroke
+        painter.Stroke = function(self, pool, x1, y1, x2, y2, width, color, ...)
+            if color == red then seen = seen + 1 elseif color == GF.Theme.modes.walk then others = others + 1 end
+            return stroke(self, pool, x1, y1, x2, y2, width, color, ...)
+        end
+        T.revision = T.revision + 1 O.DrawMinimap() painter.Stroke = stroke
+        assert(seen > 0 and others == 0, seen .. " red, " .. others .. " blue")
+    end
+    local same = T.corpse look() assert(T.corpse == same)
+    -- neither a pause nor a picked place nor the simple arrow change that
+    GF.StepWindow.isSmall = true look() assert(A.frame:IsShown()) GF.StepWindow.isSmall = false
+    T.SetTarget(goal) look() assert(T.Goal() == T.corpse and T.target == goal) T.SetTarget(nil)
+    S.Set("arrowStyle", "simple") local color A.frame.arrow.SetVertexColor = function(_, ...) color = { ... } end look()
+    assert(color[1] == red[1] and color[2] == red[2]) A.frame.arrow.SetVertexColor = nil S.Set("arrowStyle", "crystal")
+    -- the game knows better where the corpse lies than the memory
+    MOCK_DEAD = nil PLAYER_AT = home look() assert(not T.corpse and T.Goal() == goal and not A.frame.media:find("red"))
+    local info = C_DeathInfo
+    C_DeathInfo = { GetCorpseMapPosition = function(map) if map == goal.map then return CreateVector2D(goal.x, goal.y) end end }
+    local best = C_Map.GetBestMapForUnit C_Map.GetBestMapForUnit = function() return goal.map end
+    MOCK_DEAD = "ghost" look() assert(GF.Journey.Distance(T.corpse, goal) < 5, "not where the game says")
+    PLAYER_AT = { goal.wx + 3, goal.wy, goal.instance } look() assert(A.frame.way.text == GF.L.CORPSE_REVIVE)
+    C_DeathInfo, C_Map.GetBestMapForUnit = info, best
+    MOCK_DEAD = "feigned" look() assert(not T.corpse, "only feigned")
+    MOCK_DEAD = nil PLAYER_AT = home look()
+end
 -- own destination: leads there, ends on arrival
 local spot2 = nodes[goal + 6]
 GF.TargetMenu.LeadToNode(spot2) RunTimers()
@@ -1026,3 +1066,11 @@ wait(1) assert(not lit:IsShown()) SW.ShowProgress(shown, false) assert(not lit:I
 S.Set("motion", false) SW.signature = nil SW.Read()
 
 print("size, compact view, settings, way ahead, follow, arrow, step window, buttons, far places: ok")
+
+SlashCmdList.GUIDEFUSION(" Install ") assert(GF.Setup.frame:IsShown() and GF.Setup.page == 1) RunTimers()
+assert(not GF.Setup.isChecking) for _ = 1, 2 do SlashCmdList.GUIDEFUSION("install check") end assert(GF.Setup.isChecking and GF.Setup.frame.status.bar:IsShown())
+RunTimers() assert(not GF.Setup.isChecking and next(GuideFusionDB.dungeons)) GF.Setup.Finish(false)
+for _, page in ipairs(GF.Settings.PAGES) do for _, group in ipairs(page.groups) do for _, item in ipairs(group.items) do
+    if item.key == "setup" then assert(item.kind == "action") GF.hasSetupButton = true end
+end end end
+assert(GF.hasSetupButton)
