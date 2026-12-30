@@ -24,7 +24,7 @@ end
 
 --- Opens the editor for the shown guide. Own routes are edited, others copied first.
 function Window:AdaptGuide()
-    if not self.ref or self.isCreating then
+    if not Sources.CanAdapt(self.ref) or self.isCreating then
         return
     end
     local existing = Routes.Of(self.ref)
@@ -225,12 +225,17 @@ function Window:IdealRows()
             rows[#rows + 1] = isOn and answer.note and { text = answer.note, isHint = true } or nil
         end
     end
-    if ns.QuestData.IsAvailable() and ns.Engine.IsActive() then
+    local titles = ns.Sources.BaseTitles()
+    local names = titles[1]
+    for i = 2, #titles do
+        names = i == #titles and L.LIST_AND:format(names, titles[i]) or names .. ", " .. titles[i]
+    end
+    if ns.QuestData.IsAvailable() and not names then
         rows[#rows + 1] = { text = L.IDEAL_ALONE_NOTE, isHint = true }
     elseif ns.QuestData.IsAvailable() then
         ask(L.IDEAL_BASE, "guides", {
-            { text = L.IDEAL_MIXED, value = true, note = L.IDEAL_MIXED_NOTE },
-            { text = L.IDEAL_PURE, value = false, note = L.IDEAL_PURE_NOTE },
+            { text = L.IDEAL_MIXED, value = true, note = L.IDEAL_MIXED_NOTE:format(names) },
+            { text = L.IDEAL_PURE, value = false, note = L.IDEAL_PURE_NOTE:format(names) },
         })
     else
         rows[#rows + 1] = { text = L.IDEAL_BASE, isSection = true }
@@ -268,7 +273,7 @@ function Window:CreateIdeal()
     self:RefreshControls()
     ns.Ideal.Create({
         target = self:IdealTarget(), dungeons = self:IdealDungeons(),
-        guides = self.ideal.guides and not ns.Engine.IsActive() or not ns.QuestData.IsAvailable(),
+        guides = self.ideal.guides or not ns.QuestData.IsAvailable(),
         team = team, isParty = self.ideal.isParty or team ~= nil, groupQuests = self.ideal.groupQuests, skipCollect = self.ideal.skipCollect,
     }, function(text, done, total)
         self.loader:Show(L.IDEAL_TITLE, text, done, total)
@@ -283,7 +288,7 @@ function Window:CreateIdeal()
         self:EditRoute(route)
         self.panel.isDirty = true -- it took a while, so leaving asks first
         if route.reach < self:IdealTarget() then
-            self.notice:Show(L.IDEAL_SHORT:format(route.reach), true)
+            ns.Notice.Fail(L.IDEAL_SHORT:format(route.reach))
         end
     end)
 end
@@ -400,12 +405,12 @@ function Window:OnRouteChanged(before, text)
     if difference ~= 0 then
         text = text .. ", " .. (difference > 0 and L.MORE_STEPS or L.LESS_STEPS):format(math.abs(difference))
     end
-    self.notice:Show(text, false, L.UNDO, function()
+    ns.Notice.Tell("route", L.ROUTE_CHANGED, text, L.UNDO, function()
         if self.panel.route == route then
             local undone = self:PlacesFrom(route.entries)
             self.panel.route = before
             self:PreviewRoute(undone)
-            self.notice:Show(L.UNDONE)
+            ns.Notice.Tell("route", L.ROUTE_CHANGED, L.UNDONE)
         end
     end)
 end
@@ -448,7 +453,7 @@ function Window:RemoveGoal()
     if #quests == 1 then
         self.panel:Remove(quests[1])
     elseif #quests == 0 then
-        self.notice:Show(L.NOTHING_TO_REMOVE, true)
+        ns.Notice.Fail(L.NOTHING_TO_REMOVE)
     else
         self:ShowRemoveMenu({ node })
     end
@@ -458,7 +463,7 @@ end
 ---@param mode "guides"|"stations"|"dungeons"|nil
 function Window:LeaveRoute(mode)
     self.panel:SetRoute(nil)
-    self.notice:Hide()
+    ns.Notice.Forget()
     if self.ref and not isListed(self.ref) then
         self.ref = nil -- the deleted route
     end
@@ -475,21 +480,29 @@ function Window:LeaveRoute(mode)
 end
 
 --- Saves the route and hands it to the guide addon.
-function Window:StartRoute()
+---@param isBeside boolean|nil  in a new tab, the running guide keeps its own
+function Window:StartRoute(isBeside)
     local route = self.panel.route
-    local ok, err = Routes.Start(route)
+    local ok, err
+    if isBeside then
+        ok, err = ns.Tabs.Open(ns.RouteAdapter.RefOf(route, 1), function() return Routes.Start(route) end)
+    else
+        ok, err = Routes.Start(route)
+    end
     if not ok then
         self:Complain(tostring(err))
         return
     end
     Settings.PlaySound("start")
     self.panel:SetRoute(nil)
-    self.notice:Hide()
+    ns.Notice.Forget()
     if route.share and #ns.Party.members > 0 then
         local isSent = ns.Party.Share(route)
-        self.notice:Show(isSent and L.PARTY_SENT or L.PARTY_NOT_SENT, not isSent)
         if isSent then
+            ns.Notice.Tell("people", L.PARTY_TITLE, L.PARTY_SENT)
             ns.Sync.Start()
+        else
+            ns.Notice.Fail(L.PARTY_NOT_SENT)
         end
     end
     local active = Sources.GetActive()

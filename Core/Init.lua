@@ -26,6 +26,8 @@ SlashCmdList.GUIDEFUSION = GuideFusion_Toggle
 local FOLLOW_SECONDS = 0.3
 -- RestedXP restores its guide a moment after the login.
 local LOGIN_SECONDS = 4
+-- By then every addon has opened the guide of the last time.
+local SETTLE_SECONDS = 15
 local isFollowPending = false
 
 local loader = CreateFrame("Frame")
@@ -41,6 +43,12 @@ loader:SetScript("OnEvent", function(self, event, name)
         ns.ActionBar.Create()
         ns.GroupWindow.Create()
         ns.Trip.Refresh()
+        C_Timer.After(SETTLE_SECONDS, function()
+            ns.Sources.Settle()
+            if ns.Polestar.IsMismatched() then
+                print("|cff18d2ffGuideFusion|r: " .. ns.L.POLESTAR_MISMATCH)
+            end
+        end)
         -- Counted now, the recommendations are there at once later on.
         C_Timer.After(LOGIN_SECONDS * 2, function()
             ns.Progress.Read(ns.Advisor.Unread(ns.Sources.GetGuides(), UnitLevel("player")))
@@ -61,6 +69,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     GuideFusionDB = GuideFusionDB or {}
     for _, source in ipairs(ns.Sources.list) do
         source.OnGuideChanged(function()
+            ns.Sources.Notice(source)
             local window = ns.MainWindow
             if window.frame and window.frame:IsShown() then
                 window:RefreshControls()

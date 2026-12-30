@@ -75,6 +75,54 @@ assert(#RXPNS.errorLog == problems, RXPNS.errorLog[#RXPNS.errorLog])
 assert(built >= (PLAYER.level == 58 and 20 or 5), built)
 print(("  %d dungeons, %d steps"):format(built, steps))
 
+-- they stand in the lists without the journal being opened: looking makes nothing, starting makes one route
+do
+    local Src, Fav, C = GF.Sources, GF.Favorites, GF.Sources.Get("journal")
+    local function made() local n = 0 for _ in pairs(R.list) do n = n + 1 end return n end
+    assert(C and C.IsAvailable() and made() == 0)
+    local refs, store = C.GetGuides(), J.RouteCommit.Store()
+    assert(#refs >= 15, #refs)
+    local clock, slowest, filled, wings = PY_CLOCK(), 0, 0, 0
+    store["Uldaman"] = "mark"
+    for _, ref in ipairs(refs) do
+        local at = PY_CLOCK()
+        local chapter, err = C.ReadChapter(ref) assert(chapter, err) slowest = math.max(slowest, PY_CLOCK() - at)
+        assert(#chapter.dungeons >= 1 and chapter.ref == ref, ref.name)
+        filled = filled + (#chapter.nodes > 0 and 1 or 0) wings = wings + (#ref.handle.names > 1 and 1 or 0)
+    end
+    assert(store["Uldaman"] == "mark") store["Uldaman"] = nil assert(not next(store), "leaves marks in the journal")
+    print(("  %d offered, %d with quests, all read in %.0f ms, slowest %.0f ms"):format(#refs, filled, PY_CLOCK() - clock, slowest))
+    assert(filled >= (PLAYER.level == 58 and 15 or 4) and wings >= 1 and made() == 0 and not loaded, "looking made something")
+    for i = 2, #refs do assert(refs[i].id ~= refs[i - 1].id) end
+    local fits = 0 for _, a in ipairs(GF.Advisor.Recommend(Src.GetGuides(), PLAYER.level)) do fits = fits + (a.ref.sourceId == "journal" and 1 or 0) end
+    assert(fits > 0 and fits < #refs, "the journal's guides are not recommended by level: " .. fits)
+    assert(not Src.CanAdapt(refs[1]) and R.IsForeign(refs[1]) and R.OriginName(refs[1]) == "DungeonJournal")
+    local wanted, empty for _, ref in ipairs(refs) do if #C.ReadChapter(ref).nodes > 0 then wanted = wanted or ref else empty = ref end end
+    if empty then local ok, err = Src.Activate(empty) assert(not ok and err and made() == 0) end
+    MOCK_COMBAT = true assert(not Src.Activate(wanted) and made() == 0) MOCK_COMBAT = nil
+    -- through the window: list, look, star, start
+    local W = GF.MainWindow W:Toggle() RunTimers() W:ShowCategory("all") W:Open(wanted) RunTimers()
+    assert(W.journey and #W.journey.nodes > 0 and made() == 0 and not W.adaptButton:IsShown())
+    Fav.Toggle(wanted) W:StartGuide() RunTimers()
+    assert(made() == 1 and loaded and loaded.gfroute and W:IsActiveRef(), "the list did not start it")
+    local route = R.list[loaded.gfroute] assert(route.origin == wanted.id)
+    assert(Fav.Has(W.ref) and not Fav.Has(wanted), "the star is lost")
+    assert(#C.GetGuides() == #refs - 1) for _, ref in ipairs(C.GetGuides()) do assert(ref.id ~= wanted.id, "listed twice") end
+    T.Sync() assert(#T.List() == 1 and T.List()[1].id == A.RefOf(route, 1).id)
+    -- the started one and the offered ones stand below one title, also in the menu
+    local under for _, r in ipairs(GF.GuideMenu.Rows()) do if r.text == "DungeonJournal" then assert(not under, "two titles") under = r end end
+    if under then local texts = {} for _, r in ipairs(under.submenu()) do texts[r.text] = r end
+        assert(not texts[GF.Theme.RouteName(route.name)] and texts[(GF.L.JOURNAL_GROUP:gsub("^DungeonJournal: ", ""))], "listed twice in the menu") end
+    local all for _, g in ipairs(GF.Origins.Offered()) do all = g.name == GF.L.JOURNAL_GROUP and g or all end assert(#all.refs == #refs)
+    -- beside it another one, and deleted ones are offered again
+    local other for _, ref in ipairs(C.GetGuides()) do if #C.ReadChapter(ref).nodes > 0 then other = ref break end end
+    assert(T.Open(other)) RunTimers() assert(made() == 2 and #T.List() == 2, #T.List())
+    for _, r in ipairs({ unpack((function() local l = {} for _, x in pairs(R.list) do l[#l + 1] = x end return l end)()) }) do R.Delete(r) end
+    assert(made() == 0 and #C.GetGuides() == #refs, "deleted ones are gone")
+    if W.frame:IsShown() then W:Toggle() end
+    GuideFusionRoutes.tabs, loaded = nil, nil RXPNS.LoadGuide(RXPNS, RXPNS.emptyGuide or { empty = true, steps = {} }) loaded = nil
+end
+
 -- the button of the journal
 D.Install()
 local function openByButton(name) J.ToggleRoute(name) RunTimers() end
@@ -93,7 +141,17 @@ do
     local Theme, SW, Arrow, Sources = GF.Theme, GF.StepWindow, GF.Arrow, GF.Sources
     local ref = A.RefOf(route, 1)
     assert(R.IsForeign(ref) and not R.IsForeign(nil))
-    local origin = route.origin route.origin = nil assert(not R.IsForeign(ref), "an own route is not foreign") route.origin = origin
+    local origin = route.origin
+    -- the list of all guides has it once, in the place the journal has for it; an own route only is in the own ones
+    local W = GF.MainWindow if not W.frame then W:Toggle() RunTimers() W:Toggle() end
+    local function count(groups) local n = 0 for _, g in ipairs(groups) do for _, r in ipairs(g.refs) do if R.Of(r) == route then n = n + 1 assert(g.name == GF.L.JOURNAL_GROUP) end end end return n end
+    local function titles() W:ShowCategory("all") local n = 0 for _, r in ipairs(W.list.rows) do if r.isSource then n = n + 1 end assert(not r.isSource or r.text ~= GF.L.OWN_ROUTES) end return n end
+    assert(count(GF.Origins.Offered()) == 1, "not listed once") local hasOthers = titles() > 0
+    route.origin = nil assert(not R.IsForeign(ref), "an own route is not foreign")
+    assert(count(GF.Origins.Offered()) == 0) titles()
+    W:ShowCategory("own") assert(W.side.rows[3].text == GF.L.FAVORITES and W.side.rows[4].text == GF.L.OWN_ROUTES and W.side.rows[5].isDivider)
+    local found for _, r in ipairs(W.list.rows) do assert(not r.isSource) found = found or r.isGroup and r.text == GF.Theme.RouteName(route.name) end assert(found)
+    print("   titles above the guides: " .. (hasOthers and "yes" or "only one source")) route.origin = origin W:ShowCategory("recommended")
     SW.Create() GF.Arrow.Create()
     local getActive, active = Sources.GetActive, nil
     Sources.GetActive = function() return active, 1 end
@@ -117,6 +175,12 @@ do
         local ground = {} tipFrame.SetBackdropColor = function(_, ...) ground = { ... } end
         strip.scripts.OnEnter(strip) assert(is(ground, Theme.bronze.panel), "a blue tooltip on bronze")
         Tip:SetOwner(UIParent, "ANCHOR_TOP") assert(is(ground, Theme.colors.panel), "a bronze tooltip elsewhere")
+        -- signs on the world map belong to the guide, and the map's scale does not make their tooltip bigger
+        local sign = CreateFrame("Button", nil, UIParent) sign.belongsToGuide = true sign:SetScale(3)
+        Tip:SetOwner(sign, "ANCHOR_RIGHT") Tip:SetText("Sign") Tip:Show()
+        assert(is(ground, Theme.bronze.panel), "a blue tooltip on the map of a bronze guide")
+        assert(tipFrame:GetScale() == SW.frame:GetEffectiveScale(), "a bigger tooltip on the map")
+        assert(GF.Arrow.frame == nil or GF.Arrow.frame.belongsToGuide)
         tipFrame.SetBackdropColor = nil
     end
     Tip:Hide()

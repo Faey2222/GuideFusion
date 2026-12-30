@@ -40,6 +40,7 @@
 ---@field group string
 ---@field revision string       changes whenever the guide or its settings change
 ---@field handle any            private to the source
+---@field isSide boolean|nil     no guide for levels: professions, collections and the like
 
 ---@class GFLevelGoal
 ---@field after number  so many of the quests are turned in by then
@@ -132,6 +133,12 @@
 ---@class GFSource
 ---@field id string
 ---@field title string
+---@field isForeign boolean|nil  shown in bronze, with the name of its addon
+---@field isFixed boolean|nil    its guides can be followed but not adapted
+---@field isCatalog boolean|nil  only offers guides: a started one becomes a route of the player
+---@field group string|nil        under which a catalog lists its guides
+---@field GetOffers (fun(): GFGuideRef[])|nil  all guides of a catalog, a started one as the route made from it
+---@field Adopt (fun(ref: GFGuideRef): GFGuideRef|nil, string|nil)|nil  makes that route, only for a catalog
 ---@field IsAvailable fun(): boolean
 ---@field GetGuides fun(): GFGuideRef[]
 ---@field GetActive fun(): GFGuideRef|nil, number|nil
@@ -151,4 +158,6 @@
 ---@field GetTimers fun(): GFTimer[]            the first to end first
 ---@field GetButtons fun(): GFActionButton[]
 ---@field SetVisible fun(isWindowVisible: boolean, isArrowVisible: boolean, areButtonsVisible: boolean, areWorldPinsVisible: boolean, areMinimapPinsVisible: boolean)  the addon's own windows
----@field WakeArrow fun(): boolean  switches the addon's own arrow on, false if it is not ready yet
+---@field GetDetour (fun(): GFFlightPoint|nil, fun()|nil)|nil  on foot to a flight the character lacks
+---@field GetAim (fun(): GFNode|nil)|nil  where to go for the current step, if the source knows better than its route
+---@field IsSameAim (fun(a: GFNode|nil, b: GFNode|nil): boolean)|nil

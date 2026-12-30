@@ -166,6 +166,13 @@ local function knownPoints()
     return known
 end
 
+--- Whether the character can fly to a flight point.
+---@param id any
+---@return boolean
+function Flights.IsKnown(id)
+    return knownPoints()[id] == true
+end
+
 --- The course between two flight points, over others if there is no direct flight.
 ---@param from number
 ---@param to number

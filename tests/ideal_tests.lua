@@ -237,7 +237,7 @@ assert(W:IdealTarget() == PLAYER.level + 10 and G.frame:IsShown() and W.pageNote
 MOCK_X = G.bar:GetLeft() G.bar.scripts.OnMouseDown(G.bar, "LeftButton") G.bar.scripts.OnMouseUp(G.bar) assert(W:IdealTarget() == PLAYER.level + 1) MOCK_X = 0
 G:Move("to", 60) G:Apply() assert(W:IdealTarget() == 60)
 -- the meaning of the base is written below the picked answer
-assert(row(GF.L.IDEAL_MIXED_NOTE).isHint and not row(GF.L.IDEAL_PURE_NOTE)) row(GF.L.IDEAL_PURE).onClick() assert(row(GF.L.IDEAL_PURE_NOTE) and not row(GF.L.IDEAL_MIXED_NOTE)) row(GF.L.IDEAL_MIXED).onClick()
+assert(row(GF.L.IDEAL_MIXED_NOTE:format("RestedXP")).isHint and not row(GF.L.IDEAL_PURE_NOTE:format("RestedXP"))) row(GF.L.IDEAL_PURE).onClick() assert(row(GF.L.IDEAL_PURE_NOTE:format("RestedXP")) and not row(GF.L.IDEAL_MIXED_NOTE:format("RestedXP"))) row(GF.L.IDEAL_MIXED).onClick()
 -- group: playing together switches the rest, which can be changed
 assert(row(GF.L.IDEAL_PARTY).icon == "box" and row(GF.L.IDEAL_GROUP_QUESTS).icon == "box" and not row(GF.L.IDEAL_SKIP_COLLECT))
 row(GF.L.IDEAL_GROUP_QUESTS).onClick() assert(W.ideal.groupQuests and not W.ideal.isParty) row(GF.L.IDEAL_PARTY).onClick()

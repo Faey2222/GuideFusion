@@ -74,28 +74,33 @@ function Tabs.Sync()
     tabs.list[tabs.active] = entryOf(ref)
 end
 
+--- Whether a guide has a tab. Of an own route any chapter counts.
 ---@param ref GFGuideRef
 ---@return boolean
----@return string|nil err
-local function activate(ref)
-    local source = Sources.Get(ref.sourceId)
-    if not source then
-        return false, ns.L.GUIDE_GONE
+function Tabs.Has(ref)
+    for _, entry in ipairs(store().list) do
+        if entry.id == ref.id or entry.sourceId == ref.sourceId and entry.group == ref.group and ns.Routes.Of(ref) then
+            return true
+        end
     end
-    local ok, err = source.Activate(ref)
-    if ok then
-        ns.Trip.Refresh()
-    end
-    return ok, err
+    return false
 end
 
 --- Opens a guide beside the others and makes it the active one.
----@param ref GFGuideRef
+---@param wanted GFGuideRef
+---@param start (fun(): boolean, string|nil)|nil  starts it in another way than usual
 ---@return boolean
 ---@return string|nil err
-function Tabs.Open(ref)
+function Tabs.Open(wanted, start)
     Tabs.Sync()
     local tabs = store()
+    local ref, problem = wanted, nil
+    if #tabs.list < Tabs.MAX then
+        ref, problem = Sources.Adopt(wanted)
+    end
+    if not ref then
+        return false, problem
+    end
     for i, entry in ipairs(tabs.list) do
         if entry.id == ref.id then
             return Tabs.Select(i)
@@ -107,7 +112,13 @@ function Tabs.Open(ref)
     local before = tabs.active
     tabs.list[#tabs.list + 1] = entryOf(ref)
     tabs.active = #tabs.list
-    local ok, err = activate(ref)
+    local ok, err
+    if start then
+        ok, err = start()
+        tabs.active = #tabs.list -- saving a route may have looked for the running guide meanwhile
+    else
+        ok, err = Sources.Activate(ref)
+    end
     if not ok then
         tabs.list[#tabs.list], tabs.active = nil, before
     end
@@ -132,7 +143,7 @@ function Tabs.Select(index)
     end
     local before = tabs.active
     tabs.active, tabs.list[index] = index, entryOf(ref)
-    local ok, err = activate(ref)
+    local ok, err = Sources.Activate(ref)
     if not ok then
         tabs.active = before
     end
@@ -168,7 +179,6 @@ function Tabs.Report(ok, err)
     if ok then
         Settings.PlaySound("switch")
     elseif err then
-        Settings.PlaySound("notice")
-        print("|cff18d2ffGuideFusion|r: " .. err)
+        ns.Notice.Fail(err)
     end
 end

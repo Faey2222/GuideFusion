@@ -2,12 +2,12 @@
 ## Title: GuideFusion
 ## Notes: See the journey of your leveling guides: animated route map with zones, travel and dungeons.
 ## Notes-deDE: Zeigt die Reise deiner Leveling-Guides: animierte Routenkarte mit Zonen, Reisewegen und Dungeons.
-## Version: 0.31.3-alpha
+## Version: 0.32.0-alpha
 ## X-License: GPL-3.0-only
 ## X-Website: https://github.com/Faey2222/GuideFusion
 ## IconTexture: Interface\AddOns\GuideFusion\Media\emblem
 ## Category: Quests
-## OptionalDeps: RXPGuides, QuestieDB, ForeverDungeonJournal
+## OptionalDeps: RXPGuides, QuestieDB, ForeverDungeonJournal, Polestar, Polestar_Guides
 ## SavedVariables: GuideFusionDB
 ## SavedVariablesPerCharacter: GuideFusionRoutes
 ## AddonCompartmentFunc: GuideFusion_Toggle
@@ -40,9 +40,11 @@ Core\Router.lua
 Core\Walks.lua
 Core\Sources.lua
 Core\DungeonIndex.lua
+Sources\Closet.lua
 Sources\Engine.lua
 Sources\RestedXP.lua
 Sources\RestedXPTools.lua
+Sources\Polestar.lua
 Routes\Graph.lua
 Routes\Cipher.lua
 Routes\Vault.lua
@@ -54,6 +56,7 @@ Routes\QuestItems.lua
 Routes\Composer.lua
 Routes\Planner.lua
 Sources\RestedXPRoutes.lua
+Sources\PolestarRoutes.lua
 Routes\Routes.lua
 Sources\RestedXPShare.lua
 Routes\Lore.lua
@@ -62,6 +65,7 @@ Routes\Ideal.lua
 Core\Wire.lua
 Routes\Party.lua
 Core\Tabs.lua
+Core\Favorites.lua
 Sources\DungeonJournal.lua
 Routes\Sync.lua
 Routes\Wait.lua
@@ -88,6 +92,7 @@ UI\GroupWindow.lua
 UI\Placement.lua
 UI\Notice.lua
 UI\Menu.lua
+UI\Origins.lua
 UI\GuideMenu.lua
 UI\MinimapButton.lua
 UI\TargetMenu.lua

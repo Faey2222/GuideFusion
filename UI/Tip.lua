@@ -37,14 +37,15 @@ local function create()
     frame:Hide()
 end
 
---- What belongs to the step window has the colours of the active guide, like the window.
+--- What belongs to the step window has the colours of the active guide, like the window. So have the
+--- arrow and the signs on the world map, which say so with "belongsToGuide".
 ---@param owner Frame|table
 ---@return table<string, GFColor>
 local function colorsFor(owner)
     local steps = ns.StepWindow.frame
     local part = owner
-    while part and steps do
-        if part == steps then
+    while part do
+        if part == steps or part.belongsToGuide then
             return ns.Theme.guide
         end
         part = part:GetParent()
@@ -94,7 +95,9 @@ end
 --- Beside the owner, on the other side if the screen ends there.
 local function place()
     local owner = Tip.owner
-    local scale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    -- Signs on the world map have the map's scale, so their explanations go by the step window.
+    local like = owner.belongsToGuide and ns.StepWindow.frame or owner
+    local scale = like:GetEffectiveScale() / UIParent:GetEffectiveScale()
     frame:SetScale(math.max(SMALLEST, math.min(LARGEST, scale)))
     frame:ClearAllPoints()
     if side == "ANCHOR_CURSOR" then

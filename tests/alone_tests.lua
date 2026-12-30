@@ -52,16 +52,23 @@ end
 
 -- an empty addon leads to the one thing it can do
 local W = GF.MainWindow
+local journal = ForeverDungeonJournal_NS ForeverDungeonJournal_NS = nil
 W:Toggle() W.frame:Hide() W.journey = nil W.frame:Show()
 assert(#GF.Sources.GetGuides() == 0 and W.category == "ideal")
 local function shows(text) for _, row in ipairs(W:IdealRows()) do if row.text == text then return true end end return false end
 assert(shows(GF.L.IDEAL_ALONE_NOTE) and not shows(GF.L.IDEAL_MIXED))
 local menu = GF.GuideMenu.Rows()
 assert(menu[1].text == GF.L.NO_GUIDES_YET and menu[2].text == GF.L.IDEAL_MENU)
+ForeverDungeonJournal_NS = journal
+if journal then -- its dungeon quests can be started without any other guide addon
+    local refs = GF.Sources.GetGuides() assert(#refs >= 15 and not GF.Sources.HasOthers())
+    for _, ref in ipairs(refs) do assert(ref.sourceId == "journal") end
+    local rows = GF.GuideMenu.Rows() assert(rows[#rows].submenu and #rows[#rows].submenu() == #refs)
+end
 -- nothing about windows that are not there, whatever was chosen before
 for _, page in ipairs(GF.Settings.PAGES) do for _, group in ipairs(page.groups) do for _, item in ipairs(GF.Settings.Shown(group)) do assert(not item.key:find("^other")) end end end
-GF.Settings.Set("otherArrow", true) GF.Settings.Set("otherWindow", true)
-assert(GF.Settings.Get("otherArrow") == false and GF.Settings.Get("otherWindow") == false)
+GF.Settings.Set("otherButtons", true) GF.Settings.Set("otherPins", true)
+assert(GF.Settings.Get("otherButtons") == false and GF.Settings.Get("otherPins") == false)
 GF.StepWindow.TidyUp()
 
 -- flight points come from the game's data, the known ones from the open flight map
@@ -86,7 +93,7 @@ source.OnStepChanged(function() changes.step = changes.step + 1 end)
 assert(R.Start(route)) RunTimers()
 assert(A.Progress() == route.id and changes.guide == 1 and changes.step >= 1)
 local active, index = source.GetActive()
-assert(active and index == 1 and #GF.Sources.GetGuides() == #route.chapterNames)
+assert(active and index == 1 and #source.GetGuides() == #route.chapterNames)
 
 local function fire(event, ...) E.OnEvent(event, ...) RunTimers() end
 

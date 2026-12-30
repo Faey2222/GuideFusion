@@ -2,7 +2,7 @@ local _, ns = ...
 
 local L, Theme, Journey, Sources = ns.L, ns.Theme, ns.Journey, ns.Sources
 local DungeonIndex, Routes, Advisor, Adapter = ns.DungeonIndex, ns.Routes, ns.Advisor, ns.RouteAdapter
-local Settings, Progress = ns.Settings, ns.Progress
+local Settings, Progress, Favorites, Origins = ns.Settings, ns.Progress, ns.Favorites, ns.Origins
 
 -- What the lists of the window show: categories, guides, dungeons, steps and settings.
 ---@class GFMainWindow
@@ -13,22 +13,23 @@ local Window = ns.MainWindow
 ---@field total number
 ---@field name string  guide being read
 
-local PADDING, STEP_INDENT = 16, 14
-local MAX_RECOMMENDED = 12
+local PADDING, STEP_INDENT, GROUP_INDENT = 16, 14, 16
+local MAX_RECOMMENDED, MAX_OF_SOURCE = 12, 6 -- of one addon alone, and of each of several
 -- The running guide below the categories, and the line above it while guides are read.
 local CURRENT_HEIGHT, PROGRESS_HEIGHT = 84, 36
 local BAR_HEIGHT = 3
 
 ---@class GFCategory
----@field key "recommended"|"ideal"|"all"|"own"|"yes"|"no"
+---@field key "recommended"|"ideal"|"favorites"|"all"|"own"|"yes"|"no"
 ---@field icon string
 ---@field text string
 ---@type GFCategory[]
 local CATEGORIES = {
     { key = "recommended", icon = "gem", text = L.CATEGORY_recommended },
     { key = "ideal", icon = "plus", text = L.CATEGORY_ideal },
-    { key = "all", icon = "book", text = L.ALL_GUIDES },
+    { key = "favorites", icon = "star", text = L.FAVORITES },
     { key = "own", icon = "route", text = L.OWN_ROUTES },
+    { key = "all", icon = "book", text = L.ALL_GUIDES },
     { key = "yes", icon = "dungeon", text = L.WITH_DUNGEONS },
     { key = "no", icon = "land", text = L.WITHOUT_DUNGEONS },
 }
@@ -154,6 +155,9 @@ function Window:GuideRow(ref, mode)
         tail = isActive and L.RUNNING_SHORT or nil, isRunning = isActive,
         tailIcon = not isActive and visitsDungeon and "dungeon" or nil, tailColor = Theme.colors.muted,
         isSelected = isShown,
+        action = Favorites.Has(ref) and {
+            icon = "star-on", color = Theme.colors.accent, hint = L.FAVORITE_REMOVE, onClick = function() self:ToggleFavorite(ref) end,
+        } or nil,
         -- A second click leads on to the map.
         onClick = function()
             if isShown and self.journey then
@@ -165,7 +169,18 @@ function Window:GuideRow(ref, mode)
     }
 end
 
---- The guides of the library in groups, own routes first.
+--- Marks a guide or takes the mark away.
+---@param ref GFGuideRef
+function Window:ToggleFavorite(ref)
+    Favorites.Toggle(ref)
+    if self.area == "library" then
+        self:ShowList()
+    else
+        self:RefreshControls()
+    end
+end
+
+--- The guides of the library in groups. What the player has saved is a category of its own.
 ---@param refs GFGuideRef[]
 ---@return table<string, { group: GFGuideGroup, route: GFRoute|nil }[]>  by category
 ---@return table<string, number> counts
@@ -177,20 +192,19 @@ local function sortGroups(refs)
 
     ---@param category string
     ---@param entry { group: GFGuideGroup, route: GFRoute|nil }
-    ---@param place number|nil
-    local function add(category, entry, place)
-        table.insert(sorted[category], place or #sorted[category] + 1, entry)
+    local function add(category, entry)
+        table.insert(sorted[category], entry)
         counts[category] = counts[category] + #entry.group.refs
     end
     for _, group in ipairs(DungeonIndex.Groups(refs)) do
-        local entry = { group = group, route = Routes.Of(group.refs[1]) }
-        if entry.route then
-            add("own", entry)
-            add("all", entry, #sorted.own)
-        else
-            add("all", entry)
+        local route = Routes.Of(group.refs[1])
+        if route then
+            add("own", { group = group, route = route })
         end
-        add(group.hasDungeons and "yes" or "no", entry)
+    end
+    for _, group in ipairs(Origins.Offered()) do
+        add("all", { group = group })
+        add(group.hasDungeons and "yes" or "no", { group = group })
     end
     return sorted, counts
 end
@@ -231,6 +245,9 @@ function Window:ShowCategories(counts, isScanning)
         local key = category.key
         local isSelected = self.query == "" and key == self.category
         local isUnknown = isScanning and (key == "yes" or key == "no")
+        if key == "all" then -- above: made for the player, below: all there is
+            rows[#rows + 1] = { text = "", isDivider = true }
+        end
         if key ~= "own" or counts.own > 0 then
             rows[#rows + 1] = {
                 text = category.text, icon = category.icon, isSelected = isSelected,
@@ -253,6 +270,29 @@ function Window:ShowCategory(key)
     self.list:ScrollTo(0)
 end
 
+--- Guides below the titles of their addons.
+---@param rows GFListRow[]
+---@param sections GFOriginRefs[]
+---@param limit number  of guides for each
+---@param hasTitles boolean  without there is only one addon
+---@param rowOf fun(ref: GFGuideRef): GFListRow
+function Window:AddSections(rows, sections, limit, hasTitles, rowOf)
+    for number, section in ipairs(sections) do
+        local count = math.min(#section.refs, limit)
+        if hasTitles then
+            if number > 1 then
+                rows[#rows + 1] = { text = "", isGap = true }
+            end
+            rows[#rows + 1] = { text = section.origin.title, isSource = true, tail = tostring(count) }
+        end
+        for i = 1, count do
+            local row = rowOf(section.refs[i])
+            row.indent = hasTitles and GROUP_INDENT or nil
+            rows[#rows + 1] = row
+        end
+    end
+end
+
 --- The running guide, then those that suit the character's level and are not finished.
 ---@param rows GFListRow[]
 ---@param refs GFGuideRef[]
@@ -270,16 +310,21 @@ function Window:AddRecommended(rows, refs)
         return
     end
     local found, finished = Advisor.Recommend(refs, level, self.wish)
-    for i = 1, math.min(#found, MAX_RECOMMENDED) do
-        local advice = found[i]
-        local row = self:GuideRow(advice.ref, "guides")
+    ---@type GFGuideRef[], table<GFGuideRef, GFAdvice>
+    local fitting, adviceOf = {}, {}
+    for i, advice in ipairs(found) do
+        fitting[i], adviceOf[advice.ref] = advice.ref, advice
+    end
+    local hasTitles = #Origins.Split(refs) > 1
+    self:AddSections(rows, Origins.Split(fitting), hasTitles and MAX_OF_SOURCE or MAX_RECOMMENDED, hasTitles, function(ref)
+        local advice, row = adviceOf[ref], self:GuideRow(ref, "guides")
         if advice.done and advice.done > 0 then
             row.note = row.note .. "\n" .. L.QUESTS_DONE_LONG:format(advice.done, advice.total)
             row.tail = row.tail or L.DONE_SHARE:format(advice.done / advice.total * 100)
         end
-        row.note = row.note .. "\n" .. L.REACH:format(Advisor.Reach(advice.ref))
-        rows[#rows + 1] = row
-    end
+        row.note = row.note .. "\n" .. L.REACH:format(Advisor.Reach(ref))
+        return row
+    end)
     if #found == 0 then
         rows[#rows + 1] = { text = L.FIT_NONE, isHint = true }
     end
@@ -329,16 +374,19 @@ end
 ---@param group GFGuideGroup
 ---@param route GFRoute|nil  if it is one of the player's own
 ---@param refs GFGuideRef[]  those of the group that are listed
-function Window:AddGroupRows(rows, group, route, refs)
+---@param origin GFGuideOrigin|nil  if the group stands below the title of its addon
+function Window:AddGroupRows(rows, group, route, refs, origin)
     local active = Sources.GetActive()
     -- What a filter found lies open, closing a group then only counts for the filter.
     local isFiltered = self.levelFrom ~= nil or self.levelTo ~= nil
     local isOpen = isFiltered and not self.folded[group.name] or not isFiltered and self.expanded[group.name]
     local onRightClick = route and function() self:ShowRouteMenu(route, group.refs[1]) end or nil
+    local label = not route and Origins.SeriesName(group.name, origin) or nil
+    local indent = origin and GROUP_INDENT or nil
     rows[#rows + 1] = {
-        text = route and Theme.RouteName(route.name) or group.name, label = not route and Theme.SeriesName(group.name) or nil,
+        text = route and Theme.RouteName(route.name) or group.name, label = label, indent = indent,
         isGroup = true, isOpen = isOpen == true, tail = tostring(#refs),
-        color = active and active.group == group.name and Theme.colors.accent or nil,
+        color = active and Origins.Holds(group, active) and Theme.colors.accent or nil,
         onRightClick = onRightClick,
         action = route and {
             icon = "trash", hint = L.GUIDE_DELETE, onClick = function() self.menu:Show(self:DeleteRows(route)) end,
@@ -354,9 +402,66 @@ function Window:AddGroupRows(rows, group, route, refs)
     end
     for _, ref in ipairs(refs) do
         local row = self:GuideRow(ref, "guides")
-        row.onRightClick = onRightClick
+        row.onRightClick, row.indent = onRightClick, indent
         rows[#rows + 1] = row
     end
+end
+
+--- The groups of a category. As soon as guides come from several addons, each addon has a title
+--- above its groups.
+---@param rows GFListRow[]
+---@param entries { group: GFGuideGroup, route: GFRoute|nil }[]
+---@param hasTitles boolean
+---@return number count
+---@return number unknown  left out by the filter because nobody knows their levels
+function Window:AddCategory(rows, entries, hasTitles)
+    local count, unknown, active = 0, 0, Sources.GetActive()
+    local activeKey = active and Origins.Of(active).key
+    for _, section in ipairs(Origins.Sort(entries)) do
+        local origin, listed = section.origin, 0
+        local isClosed = hasTitles and self.closedSources[origin.key] == true
+        ---@type GFListRow
+        local title = {
+            text = origin.title, isSource = true, tail = "", isOpen = not isClosed,
+            -- While it is closed, it stands for the running guide in it.
+            color = isClosed and origin.key == activeKey and Theme.colors.accent or nil,
+            onClick = function()
+                self.closedSources[origin.key] = not isClosed or nil
+                self:ShowGuides()
+            end,
+        }
+        for _, entry in ipairs(section.entries) do
+            local matching, skipped = self:FilterLevels(entry.group.refs)
+            unknown = unknown + skipped
+            if #matching > 0 then
+                if hasTitles and listed == 0 then
+                    if #rows > 0 and not rows[#rows].isSource then
+                        rows[#rows + 1] = { text = "", isGap = true }
+                    end
+                    rows[#rows + 1] = title
+                end
+                listed = listed + #matching
+                if not isClosed then
+                    self:AddGroupRows(rows, entry.group, entry.route, matching, hasTitles and origin or nil)
+                end
+            end
+        end
+        title.tail = tostring(listed)
+        count = count + listed
+    end
+    return count, unknown
+end
+
+--- The marked guides, below the titles of their addons if there are several.
+---@param rows GFListRow[]
+---@param refs GFGuideRef[]
+---@param hasTitles boolean
+---@return number count
+---@return number unknown  left out by the filter because nobody knows their levels
+function Window:AddFavorites(rows, refs, hasTitles)
+    local matching, unknown = self:FilterLevels(refs)
+    self:AddSections(rows, Origins.Split(matching), #matching, hasTitles, function(ref) return self:GuideRow(ref, "guides") end)
+    return #matching, unknown
 end
 
 --- The guides of a category or of a search.
@@ -365,6 +470,8 @@ function Window:ShowGuides()
     local refs = Sources.GetGuides()
     local pending = DungeonIndex.Pending(refs)
     local sorted, counts = sortGroups(refs)
+    local favorites = Favorites.Among(refs)
+    counts.favorites = #favorites
     if self.category == "own" and counts.own == 0 then
         self.category = "all" -- the last one was deleted
     end
@@ -385,18 +492,20 @@ function Window:ShowGuides()
     elseif self.category == "recommended" then
         title, count = L.RECOMMENDED_GUIDES, #refs
         self:AddRecommended(rows, refs)
+    elseif self.category == "favorites" then
+        title, total = L.FAVORITES, #favorites
+        count, unknown = self:AddFavorites(rows, favorites, #Origins.Sort(sorted.all) > 1)
+        if count == 0 then
+            rows[1] = { text = total > 0 and L.FILTER_NONE or L.FAVORITES_EMPTY, isHint = true }
+        end
     else
         for _, category in ipairs(CATEGORIES) do
             title = category.key == self.category and category.text or title
         end
         total = counts[self.category]
-        for _, entry in ipairs(sorted[self.category]) do
-            local matching, skipped = self:FilterLevels(entry.group.refs)
-            count, unknown = count + #matching, unknown + skipped
-            if #matching > 0 then
-                self:AddGroupRows(rows, entry.group, entry.route, matching)
-            end
-        end
+        -- The player's own list stays plain, there everything is a route.
+        local hasTitles = self.category ~= "own" and #Origins.Sort(sorted.all) > 1
+        count, unknown = self:AddCategory(rows, sorted[self.category], hasTitles)
         if count == 0 then
             rows[1] = { text = total > 0 and L.FILTER_NONE or L.CATEGORY_EMPTY, isHint = true }
         end

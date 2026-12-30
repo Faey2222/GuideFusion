@@ -87,6 +87,21 @@ assert(S.Obstacle(settingOf("trackerList")) == nil and S.Obstacle(settingOf("tra
 S.Set("tracker", false) assert(S.Obstacle(settingOf("trackerList")) == "tracker") S.Set("tracker", true)
 -- one way back, in the place of the tabs
 assert(W.modeTabs.buttons.settings.isSelected and not W.backButton:IsShown() and not W.card:IsShown() and not W.canvas.frame:IsShown())
+do -- the preview shows another way for each setting of the ways
+    W:ShowSettings(GF.Settings.PAGES[1])
+    local draw, before, drawn = GF.RoutePainter.DrawLines, GF.Settings.Get("wayStyle"), {}
+    GF.RoutePainter.DrawLines = function(painter, paths, ...) drawn[GF.Settings.Get("wayStyle")] = paths return draw(painter, paths, ...) end
+    for _, style in ipairs({ "roads", "fast" }) do GF.Settings.Set("wayStyle", style) W:ShowSettings(GF.Settings.PAGES[1]) end
+    GF.RoutePainter.DrawLines = draw GF.Settings.Set("wayStyle", before)
+    local function length(paths) local sum = 0 for _, p in ipairs(paths) do for i = 2, p.n do sum = sum + math.sqrt((p.xs[i] - p.xs[i - 1]) ^ 2 + (p.ys[i] - p.ys[i - 1]) ^ 2) end end return sum end
+    assert(length(drawn.fast) < 0.95 * length(drawn.roads), "the preview is the same for both ways")
+    for i = 1, 2 do local a, b = drawn.fast[i], drawn.roads[i] assert(math.abs(a.xs[a.n] - b.xs[b.n]) < 0.01 and math.abs(a.ys[a.n] - b.ys[b.n]) < 0.01) end
+end
+-- long explanations go on in the next line, beside the control, and every page still fits
+for _, page in ipairs(GF.Settings.PAGES) do
+    W:ShowSettings(page)
+    assert(W.settings.pages[page.key].needed <= W.settings.height, page.key .. " is too long: " .. W.settings.pages[page.key].needed)
+end
 W:ToggleSettings() assert(W.mode ~= "settings" and not W.version:IsVisible() and not W.settings.frame:IsShown() and W.title:IsShown())
 assert(not W.modeTabs.buttons.settings.isSelected and W.card:IsShown() and W.slider:IsShown() and W.canvas.frame:IsShown())
 
@@ -312,6 +327,12 @@ do
     tick(T, 3) assert(T:IsShown()) MOCK_OVER = true tick(T, 30) MOCK_OVER = false tick(T, 4.8) assert(T:IsShown() and T.isFading) tick(T, 1) assert(not T:IsShown())
     local N = GF.Notice N.Announce("pin", "A", "B", "C") assert(T:IsShown() and T.lines[3]:IsShown()) local high = T:GetHeight()
     N.Announce("compass", "A", "B", nil, true) assert(not T.lines[3]:IsShown() and T:GetHeight() < high)
+    -- red for problems, blue for news, always above the windows, a way back closes it
+    assert(T.tone == "problem" and T.looks.problem.border:IsShown() and not T.looks.news.border:IsShown())
+    assert(T:GetFrameStrata() == "DIALOG" and (not W.frame or W.frame:GetFrameStrata() ~= "DIALOG"))
+    local undone N.Tell("route", "A", "sentence", "back", function() undone = true end) assert(T.tone == "news" and T.button:IsShown())
+    T.button:Click() assert(undone and not T:IsShown()) N.Fail("no") assert(T:IsShown() and T.tone == "problem" and not T.button:IsShown())
+    N.Forget() assert(T:IsShown()) N.Tell("route", "A", "B", "back", function() end) N.Forget() assert(not T:IsShown()) N.Announce("pin", "A", "B")
     T.scripts.OnMouseDown(T) T:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 50, 60) T.scripts.OnMouseUp(T) assert(T:IsShown(), "dragging closes it")
     T.scripts.OnMouseDown(T) T.scripts.OnMouseUp(T) assert(not T:IsShown())
 end
@@ -343,11 +364,10 @@ RXPNS.UpdateMap = function() end
 local ticked for _, line in ipairs(state.steps[1].lines) do if line.Toggle and not line.isDone then ticked = line break end end
 if ticked then ticked.Toggle(true) local n = 0 for _, e in ipairs(current.elements) do if e.skip then n = n + 1 end end assert(n == 1 and RXPNS.updateSteps) end
 SW.Read()
--- RestedXP's window is stowed, never hidden, and comes back
+-- RestedXP's window is stowed, never hidden, even without the own one
 local home = RXPNS.RXPFrame:GetParent()
 assert(home ~= UIParent and RXPNS.RXPFrame:IsShown() and RXPNS.arrowFrame:GetParent() ~= UIParent)
-S.Set("otherWindow", true) assert(RXPNS.RXPFrame:GetParent() == UIParent and RXPNS.arrowFrame:GetParent() ~= UIParent)
-S.Set("otherWindow", false) S.Set("tracker", false) assert(RXPNS.RXPFrame:GetParent() == UIParent and not SW.frame:IsShown())
+S.Set("tracker", false) assert(RXPNS.RXPFrame:GetParent() ~= UIParent and not SW.frame:IsShown())
 -- the same goes for its group window and its button at the world map, even if RestedXP uses the frame again
 do
     local group, button, oldSecond, oldOrphans = CreateFrame("Frame", nil, UIParent), CreateFrame("Button", nil, UIParent), RXPNS.v2, RXPNS.orphans
@@ -355,23 +375,10 @@ do
     S.Set("tracker", true) assert(group:GetParent() ~= UIParent and button:GetParent() ~= UIParent and group:IsShown())
     RXPNS.v2.state.activePartyStepFrame = nil group:SetParent(UIParent) SW.TidyUp() assert(group:GetParent() == UIParent)
     RXPNS.v2.state.activePartyStepFrame = { frame = group } SW.TidyUp() assert(group:GetParent() ~= UIParent, "comes back with the next group")
-    S.Set("otherWindow", true) assert(group:GetParent() == UIParent and button:GetParent() == UIParent)
-    S.Set("otherWindow", false) S.Set("tracker", false) assert(group:GetParent() == UIParent and button:GetParent() == UIParent)
+    S.Set("tracker", false) assert(group:GetParent() ~= UIParent and button:GetParent() ~= UIParent)
     RXPNS.v2, RXPNS.orphans = oldSecond, oldOrphans
 end
--- RestedXP's arrow takes the place of ours, even if RestedXP was told to hide it
-do
-    local A, settings = GF.Arrow, RXPNS.settings
-    RXPNS.settings = { profile = { disableArrow = true, showEnabled = true } }
-    A.Update(true) assert(A.frame:IsShown())
-    S.Set("otherArrow", true)
-    assert(RXPNS.arrowFrame:GetParent() == UIParent and RXPNS.settings.profile.disableArrow == false and not A.frame:IsShown())
-    RXPNS.settings.profile.disableArrow = true SW.TidyUp() assert(RXPNS.settings.profile.disableArrow, "overrules the player for ever")
-    local target = T.target T.target = N and N[1] or T.Goal() A.Update(true) assert(A.frame:IsShown(), "own targets need the own arrow") T.target = target
-    S.Set("otherArrow", false) assert(RXPNS.arrowFrame:GetParent() ~= UIParent and A.frame:IsShown() and RXPNS.settings.profile.disableArrow)
-    RXPNS.settings = settings
-end
-S.Set("arrow", false) assert(RXPNS.arrowFrame:GetParent() == UIParent)
+S.Set("arrow", false) assert(RXPNS.arrowFrame:GetParent() ~= UIParent)
 S.Set("arrow", true) S.Set("tracker", true) assert(SW.frame:IsShown())
 -- back and next
 local asked RXPNS.SetStep = function(n) asked = n end
@@ -431,7 +438,6 @@ do
         assert(shownRows(SW.bars) == 0)
         -- pause, menu, window: from left to right, also while paused
         assert(F.view:IsShown() and F.open:IsShown() and F.open.points[1][1] == "TOPRIGHT" and F.view.points[1][2] == F.open and F.small.points[1][2] == F.view and not GF.GuideTabs.menu:IsShown())
-        S.Set("otherArrow", true) assert(RXPNS.arrowFrame:GetParent() ~= UIParent) S.Set("otherArrow", false)
         O.DrawMinimap() assert(drawn(Minimap) == 0, "the minimap still shows the way")
         F.pick:Click() A.Update(true) O.DrawMinimap() assert(drawn(Minimap) == lines, "the way does not come back")
         assert(not SW.isSmall and F:GetHeight() == height and A.frame:IsShown() and F.body:IsShown() and F.small:IsShown() == (view ~= "ultra"), view)
@@ -902,9 +908,10 @@ end
 -- the own level stands out in the range, unless a handle beside it needs the room
 do
     local F, saved = W.levelFilter, UnitLevel UnitLevel = function() return 25 end
-    F:Set(1, 60) assert(F.own.mark.shown and F.own.number.shown and F.own.number:GetText() == "25")
-    F:Set(24, 60) assert(F.own.mark.shown and not F.own.number.shown)
-    F:Set(25, 60) assert(not F.own.mark.shown and not F.own.number.shown and F.handles.from.number.color[1] == GF.Theme.colors.accent[1])
+    F:Set(1, 60) assert(F.own.mark.shown and F.value:GetText() == GF.L.FILTER_ALL)
+    F:Set(24, 60) assert(F.own.mark.shown and F.value:GetText() == "24-60")
+    F:Set(25, 60) assert(not F.own.mark.shown and F.handles.from.disc.color[1] == GF.Theme.colors.bright[1])
+    F:Set(25, 25) assert(F.value:GetText() == "25")
     F:Set(1, 60) UnitLevel = saved
 end
 -- no levels known: a dash in the box, for guides only

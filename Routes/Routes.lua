@@ -527,6 +527,10 @@ Routes.origins = {}
 ---@param ref GFGuideRef|nil
 ---@return string|nil
 function Routes.OriginName(ref)
+    local source = ref and Sources.Get(ref.sourceId)
+    if source and source.isForeign then
+        return source.title
+    end
     local route = ref and Routes.Of(ref)
     local kind = route and route.origin and route.origin:match("^[^:]+")
     return kind and (Routes.origins[kind] or kind) or nil
@@ -536,6 +540,10 @@ end
 ---@param ref GFGuideRef|nil
 ---@return boolean
 function Routes.IsForeign(ref)
+    local source = ref and Sources.Get(ref.sourceId)
+    if source and source.isForeign then
+        return true
+    end
     local route = ref and Routes.Of(ref)
     return route ~= nil and route.origin ~= nil
 end

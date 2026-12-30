@@ -2,8 +2,8 @@ local _, ns = ...
 
 local L, Theme = ns.L, ns.Theme
 
--- Bar over all levels with two handles. What lies between them is chosen; with both handles
--- at the ends nothing is filtered. A mark with its number shows the level of the character.
+-- Field with a line over all levels and two handles. What lies between them is chosen; with
+-- both handles at the ends nothing is filtered. A small mark shows the level of the character.
 --- As a goal it has only one handle: how far the character wants to get.
 ---@class GFLevelRange
 ---@field isGoal boolean
@@ -14,13 +14,11 @@ local Range = {}
 Range.__index = Range
 ns.LevelRange = Range
 
-local HEIGHT, LINE = 34, 3
+local HEIGHT, INSET, LINE = 28, 11, 2
 local HANDLE, HANDLE_HELD, HALO = 12, 15, 26
-local MARK_WIDTH, MARK_HEIGHT, MARK_EDGE = 4, 16, 2
-local LABEL_WIDTH, CROSS = 58, 20
--- Middle of the bar and of the numbers above it, from the middle of the row.
-local BAR_Y, NUMBER_Y = -6, 9
-local NUMBER_WIDTH, OWN_ROOM = 16, 18
+local MARK_WIDTH, MARK_HEIGHT, MARK_EDGE = 2, 10, 2
+local LABEL_WIDTH, VALUE_WIDTH, CROSS = 42, 60, 20
+local QUIET = 0.45 -- strength of the line while nothing is filtered
 -- While dragging, the list follows this often.
 local APPLY_SECONDS = 0.08
 
@@ -35,30 +33,33 @@ function Range.New(parent, width, highest, onChange, isGoal)
     local frame = CreateFrame("Frame", nil, parent)
     self.frame = frame
     frame:SetSize(width, HEIGHT)
+    local light = Theme.Field(frame, HEIGHT)
     local label = Theme.Text(frame, "body", Theme.colors.muted)
-    label:SetPoint("LEFT", 0, BAR_Y)
+    label:SetPoint("LEFT", INSET, 0)
     label:SetText(L.FILTER_LEVEL)
+    self.value = Theme.Text(frame, "body", Theme.colors.bright)
+    self.value:SetJustifyH("RIGHT")
 
     local bar = CreateFrame("Frame", nil, frame)
-    self.bar, self.width = bar, width - LABEL_WIDTH - CROSS - HANDLE
-    bar:SetPoint("LEFT", LABEL_WIDTH, 0)
+    self.bar, self.width = bar, width - INSET * 2 - LABEL_WIDTH - VALUE_WIDTH - HANDLE
+    bar:SetPoint("LEFT", INSET + LABEL_WIDTH + HANDLE / 2, 0)
     bar:SetSize(self.width, HEIGHT)
     bar:EnableMouse(true)
     bar:EnableMouseWheel(true)
-    local track = Theme.Texture(bar, "BACKGROUND", nil, Theme.colors.track)
-    track:SetPoint("LEFT", 0, BAR_Y)
+    local track = Theme.Texture(bar, "ARTWORK", nil, Theme.colors.track)
+    track:SetDrawLayer("ARTWORK", -3)
+    track:SetPoint("LEFT")
     track:SetSize(self.width, LINE)
-    self.fill = Theme.Texture(bar, "BORDER", nil, Theme.colors.accent)
+    self.fill = Theme.Texture(bar, "ARTWORK", nil, Theme.colors.accent)
+    self.fill:SetDrawLayer("ARTWORK", -2)
     self.fill:SetHeight(LINE)
-    -- Upright, so nobody takes it for a handle, and with a dark edge that parts it from the bar.
-    local edge = Theme.Texture(bar, "BORDER", nil, Theme.colors.background)
-    edge:SetDrawLayer("BORDER", 2)
+    -- Upright, so nobody takes it for a handle, and with a dark edge that parts it from the line.
+    local edge = Theme.Texture(bar, "ARTWORK", nil, Theme.colors.background)
+    edge:SetDrawLayer("ARTWORK", -1)
     edge:SetSize(MARK_WIDTH + MARK_EDGE * 2, MARK_HEIGHT)
-    local mark = Theme.Texture(bar, "ARTWORK", nil, Theme.colors.accent)
+    local mark = Theme.Texture(bar, "ARTWORK", nil, Theme.colors.bright)
     mark:SetSize(MARK_WIDTH, MARK_HEIGHT)
-    local own = Theme.Text(bar, "body", Theme.colors.accent)
-    own:SetJustifyH("CENTER")
-    self.own = { edge = edge, mark = mark, number = own }
+    self.own = { edge = edge, mark = mark }
 
     ---@param key "from"|"to"
     ---@return table
@@ -66,17 +67,16 @@ function Range.New(parent, width, highest, onChange, isGoal)
         local halo = Theme.Texture(bar, "ARTWORK", Theme.Media("glow"), Theme.colors.accent)
         halo:SetSize(HALO, HALO)
         halo:Hide()
-        local disc = Theme.Texture(bar, "OVERLAY", Theme.Media("disc"), Theme.colors.bright)
-        disc:SetSize(HANDLE, HANDLE)
-        local number = Theme.Text(bar, "small", Theme.colors.bright)
-        number:SetJustifyH("CENTER")
-        return { key = key, disc = disc, halo = halo, number = number }
+        local ground = Theme.Texture(bar, "OVERLAY", Theme.Media("diamond"), Theme.colors.background)
+        local disc = Theme.Texture(bar, "OVERLAY", Theme.Media("diamond"), Theme.colors.accent)
+        disc:SetDrawLayer("OVERLAY", 1)
+        return { key = key, disc = disc, ground = ground, halo = halo }
     end
     self.handles = { from = handle("from"), to = handle("to") }
 
     self.cross = Theme.GlyphButton(frame, CROSS, "close", function() self:Set(1, highest) end,
         function(tooltip) tooltip:SetText(L.FILTER_CLEAR) end)
-    self.cross:SetPoint("RIGHT", 0, BAR_Y)
+    self.cross:SetPoint("RIGHT", -4, 0)
 
     bar:SetScript("OnMouseDown", function(_, button)
         if button == "LeftButton" then
@@ -88,6 +88,7 @@ function Range.New(parent, width, highest, onChange, isGoal)
     bar:SetScript("OnHide", function() self:Release() end)
     bar:SetScript("OnEnter", function()
         self.isOver = true
+        light(true)
         ns.Tip:SetOwner(bar, "ANCHOR_TOP")
         ns.Tip:SetText(isGoal and L.IDEAL_GOAL or L.FILTER_RANGE)
         local r, g, b = unpack(Theme.colors.text)
@@ -96,6 +97,7 @@ function Range.New(parent, width, highest, onChange, isGoal)
     end)
     bar:SetScript("OnLeave", function()
         self.isOver = false
+        light(false)
         ns.Tip:Hide()
         self:Paint()
     end)
@@ -209,45 +211,38 @@ function Range:SetGoal(level, target)
 end
 
 function Range:Paint()
-    local isActive = self.isGoal or self.from > 1 or self.to < self.highest
+    local isFiltered = not self.isGoal and (self.from > 1 or self.to < self.highest)
     local left, right = self:Position(self.from), self:Position(self.to)
-    self.fill:SetPoint("LEFT", left, BAR_Y)
+    local accent, bright = Theme.colors.accent, Theme.colors.bright
+    self.fill:SetPoint("LEFT", left, 0)
     self.fill:SetWidth(math.max(1, right - left))
-    local accent, muted = Theme.colors.accent, Theme.colors.muted
-    self.fill:SetVertexColor(unpack(isActive and accent or muted))
-    self.cross:SetShown(isActive and not self.isGoal)
+    self.fill:SetVertexColor(accent[1], accent[2], accent[3], (isFiltered or self.isGoal) and 1 or QUIET)
+    self.cross:SetShown(isFiltered)
+    self.value:SetPoint("RIGHT", isFiltered and -CROSS - 4 or -INSET, 0)
+    self.value:SetText(self.isGoal and tostring(self.to) or not isFiltered and L.FILTER_ALL
+        or self.from == self.to and tostring(self.from) or self.from .. "-" .. self.to)
+    self.value:SetTextColor(unpack((isFiltered or self.isGoal) and bright or Theme.colors.muted))
 
     local over = self.held or self.isOver and self:Nearest(self:CursorX())
     local level = math.min(self.highest, UnitLevel("player"))
     for key, handle in pairs(self.handles) do
         local x, isLit = self:Position(self[key]), key == over
         local size = isLit and HANDLE_HELD or HANDLE
+        for _, part in ipairs({ handle.ground, handle.disc, handle.halo }) do
+            part:SetPoint("CENTER", self.bar, "LEFT", x, 0)
+        end
         handle.disc:SetSize(size, size)
-        handle.disc:SetPoint("CENTER", self.bar, "LEFT", x, BAR_Y)
-        handle.halo:SetPoint("CENTER", self.bar, "LEFT", x, BAR_Y)
+        handle.ground:SetSize(size + 5, size + 5)
+        -- At the level of the character it takes the place of the mark.
+        handle.disc:SetVertexColor(unpack((isLit or self[key] == level) and bright or accent))
         handle.halo:SetShown(isLit)
-        handle.number:SetText(tostring(self[key]))
-        handle.number:SetTextColor(unpack(self[key] == level and accent or (isActive or isLit) and Theme.colors.bright or muted))
     end
-    -- Handles close to each other push their numbers apart. The same level is shown once.
-    local push = math.max(0, NUMBER_WIDTH - (right - left)) / 2
-    local isSame = self.from == self.to
-    self.handles.from.number:SetPoint("CENTER", self.bar, "LEFT", isSame and left or left - push, NUMBER_Y)
-    self.handles.to.number:SetPoint("CENTER", self.bar, "LEFT", right + push, NUMBER_Y)
-    self.handles.to.number:SetShown(not isSame)
     if self.isGoal then
         self.handles.from.disc:Hide()
-        self.handles.from.number:Hide()
+        self.handles.from.ground:Hide()
     end
-
-    -- A handle at the own level carries the number itself, one beside it needs the room.
-    local x, own = self:Position(level), self.own
-    local isFree = (self.isGoal or level ~= self.from) and level ~= self.to
-    for _, part in ipairs({ own.edge, own.mark }) do
-        part:SetPoint("CENTER", self.bar, "LEFT", x, BAR_Y)
-        part:SetShown(isFree)
+    for _, part in ipairs({ self.own.edge, self.own.mark }) do
+        part:SetPoint("CENTER", self.bar, "LEFT", self:Position(level), 0)
+        part:SetShown(level ~= self.to and (self.isGoal or level ~= self.from))
     end
-    own.number:SetText(tostring(level))
-    own.number:SetPoint("CENTER", self.bar, "LEFT", x, NUMBER_Y)
-    own.number:SetShown(isFree and (self.isGoal or math.abs(x - left + push) >= OWN_ROOM) and math.abs(x - right - push) >= OWN_ROOM)
 end

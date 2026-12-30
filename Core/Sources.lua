@@ -49,9 +49,112 @@ function Sources.GetGuides()
     return guides
 end
 
+--- Guides that can be adapted or taken as a base for new ones.
+---@return GFGuideRef[]
+function Sources.GetAdaptable()
+    ---@type GFGuideRef[]
+    local guides = {}
+    for _, ref in ipairs(Sources.GetGuides()) do
+        if Sources.CanAdapt(ref) then
+            guides[#guides + 1] = ref
+        end
+    end
+    return guides
+end
+
+--- Guides whose steps a dynamic guide can take over.
+---@return GFGuideRef[]
+function Sources.GetBases()
+    ---@type GFGuideRef[]
+    local guides = {}
+    for _, ref in ipairs(Sources.GetGuides()) do
+        if ns.RouteAdapter.CanRead(ref) then
+            guides[#guides + 1] = ref
+        end
+    end
+    return guides
+end
+
+--- Names of the addons those guides come from.
+---@return string[]
+function Sources.BaseTitles()
+    ---@type string[], table<string, boolean>
+    local titles, seen = {}, {}
+    for _, ref in ipairs(Sources.GetBases()) do
+        if not seen[ref.sourceId] and not ns.Routes.Of(ref) then
+            seen[ref.sourceId] = true
+            titles[#titles + 1] = Sources.Get(ref.sourceId).title
+        end
+    end
+    return titles
+end
+
+---@param ref GFGuideRef|nil
+---@return boolean
+function Sources.CanAdapt(ref)
+    local source = ref and Sources.Get(ref.sourceId)
+    return source ~= nil and not source.isFixed
+end
+
+--- Whether there is another addon whose windows could get in the way.
+---@return boolean
+function Sources.HasOthers()
+    if not ns.Engine.IsActive() then
+        return true
+    end
+    for _, source in ipairs(Sources.Available()) do
+        if source.isForeign and not source.isCatalog then
+            return true
+        end
+    end
+    return false
+end
+
+-- Several addons may have a guide open. The one started last leads, the others keep theirs.
+-- While the game starts they all open their guides again, which says nothing.
+local isSettled = false
+---@type table<string, GFGuideRef|false>
+local lastOpened = {}
+
+---@param id string  of the source
+function Sources.Lead(id)
+    GuideFusionRoutes = GuideFusionRoutes or {}
+    GuideFusionRoutes.lead = id
+end
+
+--- The login is over: from now on another guide means that the player wants it.
+function Sources.Settle()
+    isSettled = true
+    for _, source in ipairs(Sources.Available()) do
+        Sources.Notice(source)
+    end
+end
+
+--- Looks whether a source has opened another guide.
+---@param source GFSource
+function Sources.Notice(source)
+    local ref = source.IsAvailable() and source.GetActive() or nil
+    local last = lastOpened[source.id]
+    if isSettled and ref and last ~= nil and not (last and last.id == ref.id) then
+        -- An addon in the background goes on to its next guide by itself, which starts nothing.
+        local next = last and source.GetNext(last)
+        if not (next and next.id == ref.id) then
+            Sources.Lead(source.id)
+        end
+    end
+    lastOpened[source.id] = ref or isSettled and false or nil
+end
+
 ---@return GFGuideRef|nil
 ---@return number|nil step
 function Sources.GetActive()
+    local leader = GuideFusionRoutes and GuideFusionRoutes.lead and Sources.Get(GuideFusionRoutes.lead)
+    if leader and leader.IsAvailable() then
+        local ref, step = leader.GetActive()
+        if ref then
+            return ref, step
+        end
+    end
     for _, source in ipairs(Sources.Available()) do
         local ref, step = source.GetActive()
         if ref then
@@ -59,6 +162,39 @@ function Sources.GetActive()
         end
     end
     return nil, nil
+end
+
+--- The guide that can be started: a catalog first has to make it, all others are ready.
+---@param ref GFGuideRef
+---@return GFGuideRef|nil
+---@return string|nil err
+function Sources.Adopt(ref)
+    local source = Sources.Get(ref.sourceId)
+    if source and source.Adopt then
+        return source.Adopt(ref)
+    end
+    return ref, nil
+end
+
+--- Starts a guide and lets it lead.
+---@param wanted GFGuideRef
+---@return boolean
+---@return string|nil err
+function Sources.Activate(wanted)
+    local ref, problem = Sources.Adopt(wanted)
+    if not ref then
+        return false, problem
+    end
+    local source = Sources.Get(ref.sourceId)
+    if not source then
+        return false, ns.L.GUIDE_GONE
+    end
+    local ok, err = source.Activate(ref)
+    if ok then
+        Sources.Lead(source.id)
+        ns.Trip.Refresh()
+    end
+    return ok, err
 end
 
 --- Why there is no guide to choose, and what helps.

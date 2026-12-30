@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.32.0-alpha
+
+- Guides of Polestar: they stand in the list with those of RestedXP, open as tabs and are followed in the same
+  window, with route, arrow, buttons and the steps ahead. Polestar still runs them.
+- If both addons have a guide open, the one started last leads.
+- The guide windows and arrows of RestedXP and Polestar are always hidden. The settings that kept RestedXP's window
+  and arrow are gone: with several guide addons they only filled the screen. The settings that keep buttons and
+  step numbers now apply to both addons. Polestar's search and group finder stay.
+  Its offers of class quests and its bar with coordinates at the world map go along with its window.
+- Tooltips of the route on the world map have the colours of the active guide and the size of all the others.
+- Needs less computing time, above all while walking: the drawing on the minimap is pushed along instead of being drawn anew, and the windows no longer read everything in the same frame.
+- The lists "All guides", "With dungeons" and "Without dungeons" are sorted by the addon the guides come from, as soon
+  as there is more than one. Each addon can be folded. In the menu of the step window each opens a menu of its own.
+- The plus beside "Start guide" opens the guide in a new tab, so the running one stays open.
+- The preview in the settings shows a real way through Elwynn Forest instead of a made-up line, and another one
+  for "Fastest way" than for "Prefer roads".
+- The dungeon quests of DungeonJournal stand in the lists of guides, without opening that addon. A started one
+  becomes a route of yours, its entry in the list leads to it.
+- Recommended guides are sorted by addon as well, and include the dungeon quests of DungeonJournal.
+- The filter for levels is a field beside the title, in the look of the search, and no longer looks like a part of
+  the list.
+- "Your routes" stands below "Favorites", and routes you have saved no longer appear in the lists of all guides.
+- The buttons of a guide have the same places on every page, no matter how many there are.
+- News and problems appear in one kind of box that can be moved, news in blue, problems in red. It lies above all
+  windows; before, the main window was drawn through it.
+- Dynamic guides build on Polestar's leveling guides just like on those of RestedXP, also without RestedXP installed.
+  The best chain may come from both. Groups can share such guides too, if all have the same version of Polestar.
+- The boxes and the map in the settings have slightly round corners. Long explanations there go on in the next line
+  instead of running out of the window.
+- Favorites: a star at the top right marks the shown guide, the new entry "Favorites" lists all marked ones.
+- The buttons in the corner stand on a dark ground where a map lies below them. The list of guides is wider,
+  labels and buttons have round corners, and their green, yellow and red are as strong as the blue.
+- Polestar's walking maps are only loaded when its own lines are shown, which saves memory and time.
+- Polestar's signs at quests, its notes there and its button in the quest details go along with its window.
+- Not yet: optimizing a single guide of Polestar, and comparing steps in a group that follows one directly.
+- After this update the game has to be restarted once, a /reload is not enough.
+
 ## 0.31.3-alpha
 
 - The button at the minimap is round and has the game's border, like the others there.

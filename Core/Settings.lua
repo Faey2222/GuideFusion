@@ -21,7 +21,7 @@ ns.Settings = Settings
 ---@field unit string|nil
 ---@field needs string|nil               other setting without which this one does nothing
 ---@field needsValue GFSettingValue|nil  value it must have
----@field isForeign boolean|nil           about the windows of RestedXP, means nothing without it
+---@field isForeign boolean|nil           about the windows of other addons, means nothing without them
 
 ---@class GFSettingGroup
 ---@field key string  heading
@@ -61,7 +61,7 @@ local function under(parent, item, value)
     return item
 end
 
---- What stays of RestedXP's own windows.
+--- What stays of the windows of other addons.
 ---@param key string
 ---@return GFSetting
 local function foreign(key)
@@ -116,7 +116,6 @@ Settings.PAGES = {
         } },
         { key = "behaviour", items = {
             under("arrow", switch("arrowCombat", false)), under("arrow", switch("arrowLock", false)),
-            foreign("otherArrow"),
         } },
     } },
     { key = "tracker", area = "windows", groups = {
@@ -133,7 +132,6 @@ Settings.PAGES = {
         { key = "behaviour", items = {
             under("tracker", switch("trackerDungeon", true)),
             under("tracker", switch("trackerCombat", false)), under("tracker", switch("trackerLock", false)),
-            foreign("otherWindow"),
         } },
     } },
     { key = "trackerLook", area = "windows", groups = {
@@ -221,7 +219,7 @@ function Settings.Shown(group)
     ---@type GFSetting[]
     local shown = {}
     for _, item in ipairs(group.items) do
-        if not (item.isForeign and ns.Engine.IsActive()) then
+        if not item.isForeign or ns.Sources.HasOthers() then
             shown[#shown + 1] = item
         end
     end
@@ -233,7 +231,7 @@ end
 function Settings.Get(key)
     local item = byKey[key]
     local stored = GuideFusionDB.settings and GuideFusionDB.settings[key]
-    if isValid(item, stored) and not (item.isForeign and ns.Engine.IsActive()) then
+    if isValid(item, stored) and (not item.isForeign or ns.Sources.HasOthers()) then
         return stored
     end
     return item.default

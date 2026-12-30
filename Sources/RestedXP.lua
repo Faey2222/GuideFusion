@@ -846,48 +846,7 @@ function RestedXP.GoToStep(direction)
     end
 end
 
--- RestedXP does its work only while its window counts as shown. So the window moves to an
--- invisible, tiny parent instead of being hidden. None of its settings change.
-local STOWED_SCALE = 0.01
----@type Frame|table|nil
-local closet
----@type table<table, { parent: table, strata: string, level: number }>
-local homes = {}
-
----@param frame Frame|table|nil
----@param isVisible boolean
-local function stow(frame, isVisible)
-    if type(frame) ~= "table" or not frame.SetParent then
-        return
-    end
-    if homes[frame] and frame:GetParent() ~= closet then
-        homes[frame] = nil -- RestedXP took it out itself, for example to use it again for a new group
-    end
-    if (homes[frame] == nil) == isVisible then
-        return
-    end
-    if InCombatLockdown() and frame.IsProtected and frame:IsProtected() then
-        return -- tried again after the fight
-    end
-    if isVisible then
-        local home = homes[frame]
-        homes[frame] = nil
-        frame:SetParent(home.parent)
-        frame:SetFrameStrata(home.strata)
-        frame:SetFrameLevel(home.level)
-        return
-    end
-    if not closet then
-        closet = CreateFrame("Frame", nil, UIParent)
-        closet:SetSize(1, 1)
-        closet:SetPoint("BOTTOMLEFT")
-        closet:SetScale(STOWED_SCALE)
-        closet:SetAlpha(0)
-    end
-    homes[frame] = { parent = frame:GetParent(), strata = frame:GetFrameStrata(), level = frame:GetFrameLevel() }
-    frame:SetParent(closet)
-end
-
+local stow = ns.Closet.Stow
 local hidesWorldPins, hidesMinimapPins, isWatchingPins = false, false, false
 
 --- RestedXP draws its numbers anew all the time. They are taken off right after that.
@@ -959,23 +918,6 @@ function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
     if group then
         stow(group.frame, isWindowVisible)
     end
-end
-
---- The player wants RestedXP's arrow, so its own option must not hide it.
----@return boolean
-function RestedXP.WakeArrow()
-    local rxp = getRXP()
-    local profile = rxp and rxp.settings and rxp.settings.profile
-    if not profile then
-        return false
-    end
-    if profile.disableArrow then
-        profile.disableArrow = false
-        if type(rxp.UpdateMap) == "function" then
-            rxp.UpdateMap() -- finds the arrow's goal anew
-        end
-    end
-    return true
 end
 
 -- Shared with Sources/RestedXPRoutes.lua.

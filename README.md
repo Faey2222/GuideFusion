@@ -1,14 +1,14 @@
 # GuideFusion
 
 Addon for WoW Forever that shows the journey of your leveling guides: an animated
-route map with zones, travel and dungeons. It contains no guides: it uses those of RestedXP Guides if that
-is installed, and makes dynamic ones from QuestieDB.
+route map with zones, travel and dungeons. It contains no guides: it uses those of RestedXP Guides and Polestar
+if they are installed, and makes dynamic ones from QuestieDB.
 It does not replace guide addons: it gives them one common interface and adds what goes beyond a
 single guide, such as adapting routes, making own ones and sharing them in a group whose members
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.31.3, alpha.**
+**Status: prototype 0.32.0, alpha.**
 
 ## Install
 
@@ -19,7 +19,8 @@ Copy the folder `GuideFusion` into `World of Warcraft/<Forever client>/Interface
 |---|---|---|
 | QuestieDB | Required | Quests, people and places: dynamic guides, own quests and dungeons, exact quest levels, towns of the other faction |
 | RestedXP Guides | Optional, recommended | Finished guides with their steps and advice. It then runs the guides, also the dynamic ones |
-| DungeonJournal (`ForeverDungeonJournal`) | Optional | Its quest route for a dungeon opens as a guide |
+| Polestar with `Polestar_Guides` | Optional | Its guides, followed in the same window. It then runs them |
+| DungeonJournal (`ForeverDungeonJournal`) | Optional | Its quest routes for dungeons stand in the lists and open as guides |
 
 Without RestedXP Guides, GuideFusion follows its own guides itself. This is new and has only been tested outside the game so far.
 
@@ -55,7 +56,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
   nearest flight master, inn, repair and so on (needs QuestieDB). Shift-click on the map or right-click a sign leads anywhere. The guide goes on after arrival.
 - The gear opens the settings: style, colour and width of the route, minimap, world map, arrow, step
   window and main window.
-- Left: your RestedXP guides, split into guides with and without dungeons.
+- Left: your RestedXP guides, split into guides with and without dungeons. The star at the top right adds a guide to your favorites.
   Selecting one only previews it.
 - **Start guide** makes it the active guide in RestedXP.
 - **This chapter / To the end** follows RestedXP's chapter chain.
@@ -78,6 +79,8 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 | `Core/Journey.lua` | Pure logic: timeline, stations, playback |
 | `Core/Sources.lua` | Registry of guide sources, chapter loading |
 | `Core/DungeonIndex.lua` | Finds out which guides visit dungeons |
+| `UI/Origins.lua` | Sorts guides by the addon they come from |
+| `Core/Favorites.lua` | Guides marked with a star |
 | `Core/Router.lua` | Own pathfinding on own walking maps |
 | `Core/Walks.lua` | Replaces straight legs by walking paths, in the background |
 | `Core/Trip.lua` | The way ahead in the running guide, from the character to the next goals |
@@ -101,6 +104,8 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 | `Maps/` | Walking maps, built by `tools/build_maps.py` |
 | `Data/MapOverlays.lua` | Explored map parts, built by `tools/build_client_data.py` |
 | `Sources/RestedXP.lua` | Reads guides from RestedXP |
+| `Sources/Polestar.lua` | Reads guides from Polestar and controls it |
+| `Sources/Closet.lua` | Puts windows of other addons away |
 | `Sources/Engine.lua` | Runs own guides when RestedXP is not installed |
 | `Core/World.lua` | Map and world coordinates, also without the library HereBeDragons |
 | `Sources/RestedXPRoutes.lua` | Second half of the adapter: takes steps over, registers finished routes |
@@ -116,7 +121,8 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 
 A new guide addon needs one file in `Sources/` that implements `GFSource`.
 
-GuideFusion only reads guides RestedXP has already loaded. It does not decrypt or export them.
+GuideFusion only reads guides RestedXP and Polestar have already loaded. It does not decrypt or export them. Steps a dynamic guide
+takes over stay in your own route, encrypted on your computer.
 
 Own routes contain the steps they were made from, so they survive reloads and guide updates.
 They stay in the character's saved variables, encrypted (ChaCha8) with a key made from the
@@ -130,7 +136,8 @@ and copying to another account, not a determined attacker.
 - Legs without a path, or longer than 5000 yards, are drawn as a thin straight line.
 - On minimap and world map, flights and ships follow their real course. The map in the window and
   steps after the current goal show a bow instead. After a `/reload` in the air the course is unknown.
-- The step window hides RestedXP's windows by moving them to an invisible place.
+- The step window hides the guide windows of RestedXP and Polestar by moving them to an invisible place. Polestar's
+  search and group finder stay.
 - The buttons show what RestedXP offers, and like there they cannot change during combat.
 - Without RestedXP, the buttons lead to the people and enemies of the step and offer items that a quest gave you.
   Flight paths count as known once a flight map was open, and flight times are worked out from the length of the course.
@@ -143,6 +150,13 @@ and copying to another account, not a determined attacker.
 - Routes are planned from quest levels and prerequisites. Leaving out quests can cost experience
   you need later, the route does not calculate that.
 - A route of DungeonJournal is taken over as it is at the click. A second click renews it.
+- If RestedXP and Polestar both have a guide open, the one started last leads. Both keep running, so both may
+  accept and turn in quests automatically if their settings say so.
+- Guides of Polestar can be followed and are a base for dynamic guides, but a single one cannot be optimized yet.
+  In a dynamic guide its optional quests are left out, as are ways that depend on where you are at the moment.
+  Groups only compare steps of RestedXP's guides and GuideFusion's own, dynamic ones included.
+- Polestar was connected by reading version 0.5.1. If a later version lacks something GuideFusion needs, its
+  guides disappear from the list and a message says so.
 - Without QuestieDB, quest levels are estimated from the levels in the guide's name.
 - Own steps are as good as QuestieDB's data: quests started by items have no place to go to.
 - A changed Battle.net tag makes stored routes unreadable.

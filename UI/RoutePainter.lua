@@ -44,7 +44,8 @@ local GLOW_ALPHA = 0.4
 local OVERLAP = 0.5
 local DASH, DASH_GAP, TRAVEL_WIDTH = 8, 6, 0.75
 -- A light is made of soft dots that all lie on the line, so it follows every bend.
-local GLINT_LENGTH, GLINT_PIECE, GLINT_SPACING, GLINT_ALPHA, GLINT_SIZE = 22, 2, 46, 0.6, 1.9
+local GLINT_LENGTH, GLINT_PIECE, GLINT_SPACING, GLINT_ALPHA, GLINT_SIZE = 22, 2.75, 46, 0.8, 1.9
+local GLINT_PIECES = GLINT_LENGTH / GLINT_PIECE
 -- Translucent lines fade at their ends over this many pixels, into the next one.
 local FADE_PIXELS, FADES = 3, { 33, 17, 9, 5, 3, 2 }
 local DOT_SIZE, DOT_SPACING = 1.5, 3.1
@@ -183,14 +184,31 @@ local function take(pool)
         item = pool.create()
         pool.items[pool.used] = item
     end
-    item:Show()
+    if not item.isTaken then
+        item.isTaken = true
+        item:Show()
+    end
     return item
+end
+
+--- Colours a line or mark. These are painted up to thirty times a second, and most of the
+--- time nothing about them changes but the place.
+---@param item table
+---@param color GFColor
+---@param alpha number
+local function tint(item, color, alpha)
+    local r, g, b = color[1], color[2], color[3]
+    if item.r ~= r or item.g ~= g or item.b ~= b or item.a ~= alpha then
+        item.r, item.g, item.b, item.a = r, g, b, alpha
+        item:SetVertexColor(r, g, b, alpha)
+    end
 end
 
 --- Hides what the last drawing no longer needed.
 ---@param pool GFPool
 local function finish(pool)
     for i = pool.used + 1, pool.shown do
+        pool.items[i].isTaken = false
         pool.items[i]:Hide()
     end
     pool.shown = pool.used
@@ -224,6 +242,12 @@ function Painter.New(frame)
             return item
         end
     end
+    -- One pool for each place within a light: a piece then keeps its brightness while it moves.
+    ---@type GFPool[]
+    local glints = {}
+    for i = 1, GLINT_PIECES do
+        glints[i] = newPool(mark(0, "glow", "ADD"))
+    end
     return setmetatable({
         frame = frame,
         glows = newPool(line("BACKGROUND", 0, "line-shadow")),
@@ -232,7 +256,7 @@ function Painter.New(frame)
         cores = newPool(line("ARTWORK", 1, "line-core")),
         dashShadows = newPool(line("BACKGROUND", 0, "line-shadow")),
         dashes = newPool(line("ARTWORK", 1, "line-core")),
-        glints = newPool(mark(0, "glow", "ADD")),
+        glints = glints,
         rims = newPool(mark(1, "disc")),
         dots = newPool(mark(2, "disc")),
         halos = newPool(mark(3, "glow", "ADD")),
@@ -248,10 +272,17 @@ end
 ---@param width number
 ---@param color GFColor
 ---@param alpha number
-function Painter:Stroke(pool, x1, y1, x2, y2, width, color, alpha)
+---@param file string|nil  for soft ends, see Painter.Soften
+function Painter:Stroke(pool, x1, y1, x2, y2, width, color, alpha, file)
     local item = take(pool)
-    item:SetThickness(width)
-    item:SetVertexColor(color[1], color[2], color[3], alpha)
+    if item.width ~= width then
+        item.width = width
+        item:SetThickness(width)
+    end
+    tint(item, color, alpha)
+    if file then
+        x1, y1, x2, y2 = Painter.Soften(item, file, x1, y1, x2, y2)
+    end
     item:SetStartPoint("CENTER", self.frame, x1, y1)
     item:SetEndPoint("CENTER", self.frame, x2, y2)
 end
@@ -288,23 +319,6 @@ function Painter.Soften(item, file, x1, y1, x2, y2)
 end
 
 ---@param pool GFPool
----@param file string
----@param x1 number
----@param y1 number
----@param x2 number
----@param y2 number
----@param width number
----@param color GFColor
----@param alpha number
-function Painter:SoftStroke(pool, file, x1, y1, x2, y2, width, color, alpha)
-    self:Stroke(pool, x1, y1, x2, y2, width, color, alpha)
-    local item = pool.items[pool.used]
-    x1, y1, x2, y2 = Painter.Soften(item, file, x1, y1, x2, y2)
-    item:SetStartPoint("CENTER", self.frame, x1, y1)
-    item:SetEndPoint("CENTER", self.frame, x2, y2)
-end
-
----@param pool GFPool
 ---@param x number
 ---@param y number
 ---@param size number
@@ -313,8 +327,11 @@ end
 ---@return table
 function Painter:Mark(pool, x, y, size, color, alpha)
     local item = take(pool)
-    item:SetSize(size, size)
-    item:SetVertexColor(color[1], color[2], color[3], alpha)
+    if item.size ~= size then
+        item.size = size
+        item:SetSize(size, size)
+    end
+    tint(item, color, alpha)
     item:SetPoint("CENTER", self.frame, "CENTER", x, y)
     return item
 end
@@ -385,13 +402,13 @@ end
 function Painter:Part(path, look, x1, y1, x2, y2)
     local color, alpha = Theme.LegColor(path.mode, path.isForeign), look.alpha * (path.isCurrent and 1 or look.later)
     if look.shadow > 0 then
-        self:SoftStroke(self.shadows, "line-shadow", x1, y1, x2, y2, look.width + SHADOW_EDGE, Theme.colors.shade, alpha * look.shadow)
+        self:Stroke(self.shadows, x1, y1, x2, y2, look.width + SHADOW_EDGE, Theme.colors.shade, alpha * look.shadow, "line-shadow")
     end
     if path.isCurrent then
-        self:SoftStroke(self.glows, "line-shadow", x1, y1, x2, y2, look.width * GLOW_SIZE, color, alpha * GLOW_ALPHA)
+        self:Stroke(self.glows, x1, y1, x2, y2, look.width * GLOW_SIZE, color, alpha * GLOW_ALPHA, "line-shadow")
     end
     if not path.isCurrent then
-        self:SoftStroke(self.later, "line-core", x1, y1, x2, y2, look.width * CORE_EDGE, color, alpha)
+        self:Stroke(self.later, x1, y1, x2, y2, look.width * CORE_EDGE, color, alpha, "line-core")
         return
     end
     -- The full line just overlaps, that cannot be seen.
@@ -469,11 +486,12 @@ end
 ---@param face GFFace
 ---@param time number  seconds
 function Painter:DrawMarks(paths, count, look, face, time)
-    local pools = { self.dashShadows, self.dashes, self.glints, self.rims, self.dots, self.halos, self.sparks }
+    local pools = { self.dashShadows, self.dashes, self.rims, self.dots, self.halos, self.sparks, unpack(self.glints) }
     for _, pool in ipairs(pools) do
         pool.used = 0
     end
     local flow = look.isFlowing and time * FLOW_SPEED or 0
+    local pieces = 0
     local width, bright, shade = look.width, Theme.colors.bright, Theme.colors.shade
     for i = 1, count do
         local path = paths[i]
@@ -492,11 +510,12 @@ function Painter:DrawMarks(paths, count, look, face, time)
             if path.isCurrent and look.isFlowing then
                 eachStroke(path, GLINT_SPACING, GLINT_LENGTH, GLINT_PIECE, phase * 1.6, function(x1, y1, x2, y2, share)
                     local x, y = (x1 + x2) / 2, (y1 + y2) / 2
-                    if self.glints.used < MAX_PIECES and isFree(face, x, y) then
+                    if pieces < MAX_PIECES and isFree(face, x, y) then
+                        pieces = pieces + 1
                         -- Pieces cut short by a bend give less light.
                         local part = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / GLINT_PIECE
                         local light = math.sin(share * math.pi) ^ 2 * part
-                        self:Mark(self.glints, x, y, width * GLINT_SIZE, bright, alpha * GLINT_ALPHA * light)
+                        self:Mark(self.glints[math.floor(share * GLINT_PIECES) + 1], x, y, width * GLINT_SIZE, bright, alpha * GLINT_ALPHA * light)
                     end
                 end)
             end

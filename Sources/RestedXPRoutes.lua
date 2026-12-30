@@ -8,6 +8,14 @@ local Access, Graph, QuestData = ns.RestedXP, ns.Graph, ns.QuestData
 local Adapter = {}
 ns.RouteAdapter = Adapter
 
+-- How to take steps over from the guides of other addons.
+---@class GFStepReader
+---@field ReadChapter fun(ref: GFGuideRef, chapter: number, firstUid: number, isSplit: boolean|nil): GFRouteChapter|nil, string|nil
+---@field CurrentStep fun(ref: GFGuideRef, chapter: GFRouteChapter): number|nil
+---@field Identify fun(ref: GFGuideRef): string  the same for everyone with the same guide
+---@type table<string, GFStepReader>  by source
+Adapter.readers = {}
+
 local GROUP_PREFIX = "GuideFusion: "
 local ARRIVE_YARDS = 20
 
@@ -40,7 +48,7 @@ local DUTY_TAGS = {
 ---@field kept number|nil    see Lore.Keep
 
 ---@class GFOwnStep
----@field kind "accept"|"complete"|"turnin"|"enter"|"grind"|"collect"|"visit"
+---@field kind "accept"|"complete"|"turnin"|"enter"|"grind"|"collect"|"visit"|"flight"
 ---@field level number|nil         to reach by fighting
 ---@field quests { id: number, name: string, objectives: number, isGroup: boolean|nil, only: number|nil }[]  only: a single objective
 ---@field place GFPlace|nil
@@ -49,6 +57,12 @@ local DUTY_TAGS = {
 ---@field dungeon { area: number|nil, name: string }|nil  without an area it is entered at the door
 ---@field items { id: number, count: number }[]|nil  to collect
 ---@field note string|nil           a line of its own
+---@field texts string[]|nil        what to do, instead of what the game says
+---@field tips string[]|nil         advice, below everything else
+---@field uses number[]|nil         items that get a button
+---@field conditions { tag: string, quests: number[] }[]|nil
+---@field label string|nil
+---@field after string|nil          runs alongside until the step with this label
 
 --- RestedXP keeps some of its own functions inside steps. They are stored by name.
 ---@return GFGraphOptions
@@ -158,14 +172,33 @@ function Adapter.Levels(ref)
     return info and info.low, info and info.high, true
 end
 
+--- Whether a dynamic guide can take steps over from a guide.
+---@param ref GFGuideRef
+---@return boolean
+function Adapter.CanRead(ref)
+    return ns.Sources.CanAdapt(ref) or Adapter.readers[ref.sourceId] ~= nil and not ref.isSide
+end
+
+--- Whether all steps of a guide that belong to a dungeon say so.
+---@param ref GFGuideRef
+---@return boolean
+function Adapter.MarksDungeons(ref)
+    return Adapter.readers[ref.sourceId] ~= nil
+end
+
 --- Reads a chapter with all its dungeon variants.
 ---@param ref GFGuideRef
 ---@param chapter number
 ---@param firstUid number
 ---@param isForAll boolean|nil  steps for groups and for lone players, else as set in RestedXP
+---@param isSplit boolean|nil   every quest gets steps of its own, where the source can do that
 ---@return GFRouteChapter|nil
 ---@return string|nil err
-function Adapter.ReadChapter(ref, chapter, firstUid, isForAll)
+function Adapter.ReadChapter(ref, chapter, firstUid, isForAll, isSplit)
+    local reader = Adapter.readers[ref.sourceId]
+    if reader then
+        return reader.ReadChapter(ref, chapter, firstUid, isSplit)
+    end
     local rxp = Access.GetRXP()
     if not rxp then
         return nil, ref.name
@@ -233,9 +266,28 @@ local function writeStep(own, lines)
     local function add(text, ...)
         lines[#lines + 1] = select("#", ...) > 0 and text:format(...) or text
     end
+    ---@param list string[]|nil
+    local function addAll(list)
+        for _, text in ipairs(list or {}) do
+            add("%s", ">>" .. clean(text))
+        end
+    end
     add("step")
+    if own.label then
+        add("#label %s", own.label)
+    end
+    if own.after then
+        add("#completewith %s", own.after)
+    end
+    for _, condition in ipairs(own.conditions or {}) do
+        add(".%s %s", condition.tag, table.concat(condition.quests, ","))
+    end
     if own.kind == "grind" then
+        if own.place and own.place.map then
+            add(".goto %d,%.2f,%.2f", own.place.map, own.place.x, own.place.y)
+        end
         add(".xp %d >>%s", own.level, L.OWN_LEVEL:format(own.level))
+        addAll(own.tips)
         return
     end
     if own.kind == "enter" then
@@ -249,6 +301,7 @@ local function writeStep(own, lines)
         end
         add(".goto %d,%.2f,%.2f,%d >>%s", place.map, place.x, place.y, ARRIVE_YARDS,
             own.kind == "enter" and L.OWN_ENTER:format(clean(own.dungeon.name)) or note or clean(place.name))
+        addAll(own.tips)
         return
     end
     if place and place.map then
@@ -264,7 +317,17 @@ local function writeStep(own, lines)
     end
     if own.kind == "enter" then
         add(".subzone %d >>%s", own.dungeon.area, L.OWN_ENTER:format(clean(own.dungeon.name)))
+        addAll(own.tips)
         return
+    end
+    if own.kind == "flight" then
+        add(".fp %s >>%s", clean(place and place.name or ""), L.OWN_FLIGHT:format(clean(place and place.name or "")))
+        addAll(own.tips)
+        return
+    end
+    addAll(own.texts)
+    for _, item in ipairs(own.uses or {}) do
+        add(".use %d", item)
     end
     if place and place.name ~= "" and own.kind ~= "complete" and own.kind ~= "collect" then
         add(">>" .. (place.isNpc and L.OWN_TALK or L.OWN_USE):format(clean(place.name)))
@@ -289,6 +352,7 @@ local function writeStep(own, lines)
     for _, name in ipairs(own.creatures or {}) do
         add(".mob %s", clean(name))
     end
+    addAll(own.tips)
 end
 
 ---@param rxp table
@@ -528,6 +592,10 @@ end
 ---@param chapter GFRouteChapter
 ---@return number|nil
 function Adapter.CurrentStep(ref, chapter)
+    local reader = Adapter.readers[ref.sourceId]
+    if reader then
+        return reader.CurrentStep(ref, chapter)
+    end
     local active, index = Access.source.GetActive()
     local guide = Access.GetRXP().currentGuide
     local current = active and active.id == ref.id and guide and guide.steps and guide.steps[index]
@@ -544,6 +612,16 @@ function Adapter.Stop()
     local rxp = Access.GetRXP()
     if rxp and rxp.emptyGuide and not InCombatLockdown() then
         rxp:LoadGuide(rxp.emptyGuide)
+    end
+end
+
+--- Lets a new route begin at its first step, even if one of the same name was there before.
+---@param route GFRoute
+function Adapter.Rewind(route)
+    local rxp = Access.GetRXP()
+    local guide = rxp and Access.LiveGuide(rxp, Adapter.RefOf(route, 1))
+    if guide and type(rxp.SaveGuideProgress) == "function" then
+        rxp.SaveGuideProgress(guide, 1)
     end
 end
 

@@ -1,10 +1,11 @@
 local _, ns = ...
 
 local L, Adapter, Routes, QuestData = ns.L, ns.RouteAdapter, ns.Routes, ns.QuestData
-local Tabs, Settings, Sources = ns.Tabs, ns.Settings, ns.Sources
+local Tabs, Settings, Sources, Favorites = ns.Tabs, ns.Settings, ns.Sources, ns.Favorites
 
 -- The addon DungeonJournal has a button that leads to all quests of a dungeon with an arrow
 -- of its own. Its order of stops is taken over as a guide here, its windows stay closed.
+-- All these guides also stand in the lists, without opening the journal.
 ---@class GFDungeonJournal
 local Journal = {}
 ns.DungeonJournal = Journal
@@ -424,6 +425,24 @@ local function levelsOf(names)
     return low and ("%d-%d"):format(low, high) or nil
 end
 
+---@param names string[]  one dungeon or all wings of it
+---@return string title
+---@return string withLevels
+local function titleOf(names)
+    local title = dungeonName(names[1])
+    if #names > 1 then
+        title = title:match("^(.-):") or title
+    end
+    local levels = levelsOf(names)
+    return title, (levels and levels .. " " or "") .. title
+end
+
+---@param names string[]
+---@return string
+local function originOf(names)
+    return "journal:" .. (names[1]:match("^Dire Maul") or names[1])
+end
+
 --- Makes a guide out of the journal's stops, or renews the one made earlier.
 ---@param names string[]  one dungeon or all wings of it
 ---@return GFRoute|nil    nil if there is nothing to do
@@ -433,13 +452,15 @@ function Journal.Build(names)
     ---@type GFJournalParts
     local parts = { outside = {}, runs = {}, last = 0 }
     local seen = {}
+    local commit = journal.RouteCommit and journal.RouteCommit.Store
     for _, name in ipairs(names) do
+        -- Planning leaves a mark that only its own arrow needs, and that one keeps its own.
+        local mark = commit and commit()[name]
         local plan = journal.RoutePlan(name)
-        translate(name, plan, facts, seen, parts)
-        -- Planning leaves a mark that only its own arrow needs.
-        if journal.RouteCommit and journal.RouteCommit.Store then
-            journal.RouteCommit.Store()[name] = nil
+        if commit then
+            commit()[name] = mark
         end
+        translate(name, plan, facts, seen, parts)
     end
     ---@type GFOwnStep[]
     local own = {}
@@ -453,12 +474,8 @@ function Journal.Build(names)
     if #own == 0 then
         return nil
     end
-    local title = dungeonName(names[1])
-    if #names > 1 then
-        title = title:match("^(.-):") or title
-    end
-    local levels = levelsOf(names)
-    return Routes.FromSteps("journal:" .. (names[1]:match("^Dire Maul") or names[1]), title, (levels and levels .. " " or "") .. title, own)
+    local title, withLevels = titleOf(names)
+    return Routes.FromSteps(originOf(names), title, withLevels, own)
 end
 
 --- Opens the guide beside the others and starts it at its first step.
@@ -466,7 +483,7 @@ end
 ---@return boolean isHandled  false if the journal shall lead by itself
 local function open(names)
     if InCombatLockdown() then
-        say(L.IN_COMBAT)
+        ns.Notice.Fail(L.IN_COMBAT)
         return true
     end
     local ok, route = pcall(Journal.Build, names)
@@ -474,12 +491,12 @@ local function open(names)
         geterrorhandler()(route)
         return false
     elseif not route then
-        say(L.JOURNAL_NOTHING:format(dungeonName(names[1])))
+        ns.Notice.Fail(L.JOURNAL_NOTHING:format(dungeonName(names[1])))
         return true
     end
     local isSaved, problem = Routes.Save(route)
     if not isSaved then
-        say(tostring(problem))
+        ns.Notice.Fail(tostring(problem))
         return false
     end
     local isOpen, err = Tabs.Open(Adapter.RefOf(route, 1))
@@ -541,6 +558,166 @@ function Journal.Install()
         end)
     end
 end
+
+-- The journal's routes in the lists of guides ------------------------------------------------
+
+-- Only offers them: looking at one just plans it, starting it makes a route of the player.
+---@type GFSource|table
+local Catalog = { id = "journal", title = "DungeonJournal", isForeign = true, isFixed = true, isCatalog = true, group = L.JOURNAL_GROUP }
+
+---@return boolean
+function Catalog.IsAvailable()
+    local journal = getJournal()
+    return journal ~= nil and type(journal.RoutePlan) == "function" and type(journal.ROUTE_DUNGEONS) == "table"
+        and ns.RestedXP.source.IsAvailable()
+end
+
+---@type GFGuideRef[], string|nil
+local offered, offeredFor = {}, nil
+
+--- One guide for each dungeon the character's faction has quests for, wings together.
+---@return GFGuideRef[]
+local function offers()
+    local journal, faction = getJournal(), UnitFactionGroup("player")
+    local revision = tostring(faction) .. UnitLevel("player")
+    if not journal or offeredFor == revision then
+        return offered
+    end
+    offered, offeredFor = {}, revision
+    ---@param name string
+    ---@return boolean
+    local function isOpen(name)
+        local sides = journal.ROUTE_DUNGEONS[name]
+        return type(sides) == "table" and sides[faction] == true
+    end
+    ---@type table<string, boolean>
+    local seen = {}
+    for name in pairs(journal.ROUTE_DUNGEONS) do
+        if isOpen(name) and not seen[name] then
+            ---@type string[]
+            local names = {}
+            for _, wing in ipairs(journal.ROUTE_WINGS and journal.ROUTE_WINGS[name] or { name }) do
+                if isOpen(wing) then
+                    names[#names + 1], seen[wing] = wing, true
+                end
+            end
+            local _, title = titleOf(names)
+            offered[#offered + 1] = {
+                id = originOf(names), sourceId = Catalog.id, name = title, group = Catalog.group, revision = revision,
+                handle = { name = title, names = names },
+            }
+        end
+    end
+    ---@param ref GFGuideRef
+    ---@return number
+    local function lowOf(ref)
+        return tonumber(ref.name:match("^(%d+)%-")) or math.huge
+    end
+    table.sort(offered, function(a, b)
+        if lowOf(a) ~= lowOf(b) then
+            return lowOf(a) < lowOf(b)
+        end
+        return a.name < b.name
+    end)
+    return offered
+end
+
+--- Those that were started stand in the lists as routes already.
+---@return GFGuideRef[]
+function Catalog.GetGuides()
+    ---@type table<string, boolean>
+    local isMade = {}
+    for _, route in pairs(Routes.list) do
+        isMade[route.origin or ""] = true
+    end
+    ---@type GFGuideRef[]
+    local refs = {}
+    for _, ref in ipairs(offers()) do
+        if not isMade[ref.id] then
+            refs[#refs + 1] = ref
+        end
+    end
+    return refs
+end
+
+---@return GFGuideRef[]
+function Catalog.GetOffers()
+    ---@type table<string, GFRoute>
+    local made = {}
+    for _, route in pairs(Routes.list) do
+        if route.origin then
+            made[route.origin] = route
+        end
+    end
+    ---@type GFGuideRef[]
+    local refs = {}
+    for i, ref in ipairs(offers()) do
+        refs[i] = made[ref.id] and Adapter.RefOf(made[ref.id], 1) or ref
+    end
+    return refs
+end
+
+---@param ref GFGuideRef
+---@return GFChapter|nil
+---@return string|nil err
+function Catalog.ReadChapter(ref)
+    local ok, route = pcall(Journal.Build, ref.handle.names)
+    if not ok then
+        geterrorhandler()(route)
+        return nil, ref.name
+    end
+    local chapter = route and Adapter.Preview(route)[1]
+    if not chapter then
+        return { ref = ref, name = ref.name, nodes = {}, dungeons = { (titleOf(ref.handle.names)) }, skippedDungeons = {},
+            steps = 0, quests = 0, questIds = {}, goals = {} }, nil
+    end
+    chapter.ref, chapter.name = ref, ref.name
+    if #chapter.dungeons == 0 then
+        chapter.dungeons[1] = titleOf(ref.handle.names) -- all that is left to do lies outside
+    end
+    return chapter, nil
+end
+
+---@param ref GFGuideRef
+---@return GFGuideRef|nil
+---@return string|nil err
+function Catalog.Adopt(ref)
+    if InCombatLockdown() then
+        return nil, L.IN_COMBAT
+    end
+    local ok, route = pcall(Journal.Build, ref.handle.names)
+    if not ok then
+        geterrorhandler()(route)
+        return nil, L.READ_FAILED:format(ref.name)
+    elseif not route then
+        return nil, L.JOURNAL_NOTHING:format((titleOf(ref.handle.names)))
+    end
+    local isSaved, problem = Routes.Save(route)
+    if not isSaved then
+        return nil, problem
+    end
+    Adapter.Rewind(route)
+    local made = Adapter.RefOf(route, 1)
+    if Favorites.Has(ref) then
+        Favorites.Toggle(ref)
+        Favorites.Toggle(made)
+    end
+    return made, nil
+end
+
+-- It never leads by itself, so there is nothing to follow.
+local function nothing() end
+---@return table
+local function none()
+    return {}
+end
+Catalog.GetActive, Catalog.GetNext, Catalog.GetState = nothing, nothing, nothing
+Catalog.OnGuideChanged, Catalog.OnStepChanged, Catalog.GoToStep, Catalog.SetStep = nothing, nothing, nothing, nothing
+Catalog.SetVisible, Catalog.FlightSeconds, Catalog.GetStepLines = nothing, nothing, none
+Catalog.GetStepList, Catalog.GetFlights, Catalog.GetTimers, Catalog.GetButtons = none, none, none, none
+Catalog.GetStepText = function() return "", false end
+Catalog.Activate = function() return false, L.GUIDE_GONE end
+Sources.Register(Catalog)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")

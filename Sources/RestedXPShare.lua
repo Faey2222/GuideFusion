@@ -22,12 +22,19 @@ local prints = {}
 ---@param ref GFGuideRef
 ---@return string|nil  nil for routes made by GuideFusion
 function Adapter.Print(ref)
-    local rxp = Access.GetRXP()
-    local guide = rxp and Access.LiveGuide(rxp, ref)
-    if not guide or guide.gfroute then
-        return nil
+    local reader = Adapter.readers[ref.sourceId]
+    ---@type string
+    local text
+    if reader then
+        text = reader.Identify(ref)
+    else
+        local rxp = Access.GetRXP()
+        local guide = rxp and Access.LiveGuide(rxp, ref)
+        if not guide or guide.gfroute then
+            return nil
+        end
+        text = table.concat({ (tostring(guide.group):gsub("^[%*%+]", "")), tostring(guide.name), tostring(guide.version) }, "\n")
     end
-    local text = table.concat({ (tostring(guide.group):gsub("^[%*%+]", "")), tostring(guide.name), tostring(guide.version) }, "\n")
     if not prints[text] then
         prints[text] = (ns.Cipher.Sha256(text):sub(1, PRINT_BYTES):gsub(".", function(byte)
             return ("%02x"):format(byte:byte())
@@ -41,7 +48,7 @@ end
 function Adapter.Prints()
     ---@type table<string, GFGuideRef>
     local known = {}
-    for _, ref in ipairs(ns.Sources.GetGuides()) do
+    for _, ref in ipairs(ns.Sources.GetBases()) do
         local print = Adapter.Print(ref)
         if print then
             known[print] = ref
@@ -67,6 +74,10 @@ end
 --- Where the player is in the running guide.
 ---@return GFPlaceInGuide|nil
 function Adapter.Place()
+    local lead = ns.Sources.GetActive()
+    if lead and lead.sourceId ~= Access.source.id then
+        return nil -- the character follows a guide of another addon
+    end
     local rxp = Access.GetRXP()
     local guide = rxp and rxp.currentGuide
     local ref, index = Access.source.GetActive()

@@ -1,0 +1,401 @@
+local _, ns = ...
+
+local Polestar, Adapter, QuestData = ns.Polestar, ns.RouteAdapter, ns.QuestData
+local Access = Polestar.Access
+
+-- Second half of the Polestar adapter: turns the steps of its guides into steps of an own
+-- route, so a dynamic guide can build on them like on those of RestedXP. Only what the route
+-- needs is taken, and it stays on this computer like everything else in a route.
+
+-- Steps of one step of Polestar get numbers of their own. They are the same for every class.
+local LINES_PER_STEP = 64
+local SAME_AREA_YARDS = 100
+local PRINT_MARK = "Polestar"
+
+---@type table<string, "accept"|"complete"|"turnin">  what the goals of a guide are about
+local WORK = {
+    accept = "accept", turnin = "turnin", complete = "complete", kill = "complete", collect = "complete",
+    use = "complete", interact = "complete", talk = "complete",
+}
+-- Conditions a step of a route can have as well.
+---@type table<string, string>
+local CONDITIONS = { onquest = "isOnQuest", complete = "isQuestComplete", turnedin = "isQuestTurnedIn" }
+-- Only the running guide knows whether these are met: such steps are ways and detours.
+---@type table<string, boolean>
+local MOMENTARY = { zone = true, subzone = true, way = true, taxi = true, bound = true, buff = true, has = true, rep = true }
+
+--- Short name of a dungeon, or its full name if GuideFusion does not plan it.
+---@param name any
+---@return string|nil
+local function dungeonTag(name)
+    local area = Access.DUNGEONS[name]
+    return area and QuestData.DungeonTag(area) or type(name) == "string" and name or nil
+end
+
+---@class GFPolestarNeeds
+---@field conditions { tag: string, quests: number[] }[]
+---@field dungeon string|nil
+---@field dungeonSkip string|nil
+---@field isGroup boolean|nil
+---@field isSolo boolean|nil
+
+---@param step table
+---@return GFPolestarNeeds|nil  nil if it cannot be planned
+local function needsOf(step)
+    ---@type GFPolestarNeeds
+    local needs = { conditions = {} }
+    for _, condition in ipairs(Access.Each(step.when)) do
+        local kind, isNot = condition.k, condition.neg
+        if MOMENTARY[kind] then
+            if not isNot then
+                return nil
+            end
+        elseif kind == "dungeon" then
+            needs[isNot and "dungeonSkip" or "dungeon"] = dungeonTag(condition.name)
+        elseif kind == "group" then
+            needs[isNot and "isSolo" or "isGroup"] = true
+        elseif kind == "skill" then
+            if not isNot and (Access.Ask("Compat", "GetSkillRank", condition.skillLine or condition.name) or 0) < (condition.n or 1) then
+                return nil
+            end
+        elseif CONDITIONS[kind] and not isNot then
+            local quests = type(condition.q) == "table" and condition.q or { condition.q }
+            needs.conditions[#needs.conditions + 1] = { tag = CONDITIONS[kind], quests = quests }
+        end
+    end
+    return needs
+end
+
+---@param goal table
+---@return GFPlace|nil
+---@return GFPathPoint|nil
+local function placeOf(goal, who)
+    local spot = Access.PlaceOf(goal, who, nil)
+    local point, x, y = Access.Locate(spot)
+    if not (point and x and y) then
+        return nil, nil
+    end
+    local name = goal.npcName or goal.objName or goal.text or goal.location or ""
+    return { name = Access.Clean(name), map = spot.map, x = x * 100, y = y * 100, isNpc = goal.npcName ~= nil }, point
+end
+
+--- Polestar has English names, the game wants those of the player's language.
+---@param goal table
+---@return table
+local function localized(goal)
+    ---@type table<string, string|nil>
+    local names = {
+        npcName = goal.npc and QuestData.NameOf("Npc", goal.npc), objName = goal.object and QuestData.NameOf("Object", goal.object),
+        itemName = goal.item and QuestData.NameOf("Item", goal.item), target = goal.t == "kill" and goal.npc and QuestData.NameOf("Npc", goal.npc) or nil,
+    }
+    return setmetatable(names, { __index = goal })
+end
+
+--- Whether the character has the profession a quest asks for.
+---@param goal table
+---@return boolean
+local function hasProfession(goal)
+    return not goal.profLine or (Access.Ask("Compat", "GetSkillRank", goal.profLine) or 0) >= (goal.profRank or 1)
+end
+
+--- Quests the character gets on the way whatever happens.
+---@param steps table[]
+---@param who table
+---@return table<number, boolean>
+local function sureQuests(steps, who)
+    ---@type table<number, boolean>
+    local sure = {}
+    for _, step in ipairs(steps) do
+        if not step.when and not step.via and Access.Ask("Guides", "Matches", step.only, who) then
+            for _, goal in ipairs(Access.Each(step.goals)) do
+                if goal.t == "accept" and not goal.optional and hasProfession(goal) and Access.Ask("Guides", "Matches", goal.only, who) then
+                    sure[goal.quest] = true
+                end
+            end
+        end
+    end
+    return sure
+end
+
+---@param goal table
+---@return string[]
+local function creaturesOf(goal)
+    ---@type string[]
+    local names = {}
+    if goal.t == "kill" and goal.target then
+        names[1] = Access.Clean(goal.target)
+    end
+    for _, npc in ipairs(goal.t == "collect" and Access.Each(goal.fromNpcs) or {}) do
+        names[#names + 1] = npc.npc and QuestData.NameOf("Npc", npc.npc) or npc.npcName and Access.Clean(npc.npcName) or nil
+    end
+    return names
+end
+
+---@class GFPolestarStep: GFOwnStep
+---@field needs GFPolestarNeeds
+---@field at GFPathPoint|nil
+---@field person any            who gives or takes the quests
+---@field shown table<string, boolean>  lines it has already
+---@field goal number           place among the goals of the step, the same for every class
+
+---@param own GFPolestarStep
+---@param list "texts"|"tips"
+---@param text string|nil
+local function say(own, list, text)
+    text = text and Access.Clean(text) or ""
+    for line in text:gmatch("[^\n]+") do
+        line = strtrim(line)
+        if line ~= "" and not own.shown[line] then
+            own.shown[line] = true
+            own[list] = own[list] or {}
+            table.insert(own[list], line)
+        end
+    end
+end
+
+--- Adds a quest, or one objective of it.
+---@param own GFPolestarStep
+---@param goal table
+local function addQuest(own, goal)
+    local only = own.kind == "complete" and tonumber(goal.oi) or nil
+    for _, quest in ipairs(own.quests) do
+        if quest.id == goal.quest and quest.only == only then
+            return
+        end
+    end
+    local count = own.kind == "complete" and math.max(1, #QuestData.Objectives(goal.quest), #Access.Each(goal.objs)) or 0
+    own.quests[#own.quests + 1] = {
+        id = goal.quest, name = Access.Clean(QuestData.Name(goal.quest) or goal.title or tostring(goal.quest)),
+        objectives = count, only = only, isGroup = own.needs.isGroup,
+    }
+end
+
+--- What the character has to do in one step of Polestar, one entry per place and kind of work.
+---@param step table
+---@param who table
+---@param sure table<number, boolean>
+---@param isSplit boolean|nil
+---@return GFPolestarStep[]
+local function translate(step, who, sure, isSplit)
+    ---@type GFPolestarStep[]
+    local list = {}
+    local needs = needsOf(step)
+    if not needs or step.via or not Access.Ask("Guides", "Matches", step.only, who) then
+        return list
+    end
+    ---@type GFPolestarStep|nil
+    local current
+    local position = 0
+    ---@type table[]  things to use before the next work, not asked for by a quest
+    local before = {}
+
+    ---@param kind string
+    ---@param goal table
+    ---@return GFPolestarStep
+    local function open(kind, goal)
+        local place, point = placeOf(goal, who)
+        ---@type GFPolestarStep
+        local own = {
+            kind = kind, quests = {}, place = place, at = point, creatures = {}, shown = {}, uses = {},
+            person = goal.npc or goal.object or goal.item, needs = needs, goal = position,
+        }
+        local group = goal.group
+        if type(group) == "table" then
+            -- Some quests of a step may need others although the step does not.
+            own.needs = setmetatable({
+                dungeon = needs.dungeon or group.kind == "dungeon" and dungeonTag(group.name) or nil,
+                isGroup = needs.isGroup or group.kind ~= "dungeon" or nil,
+            }, { __index = needs })
+        end
+        for _, item in ipairs(before) do
+            say(own, "texts", Access.PlainText(item))
+            own.uses[#own.uses + 1] = item.item
+        end
+        before = {}
+        list[#list + 1] = own
+        return own
+    end
+
+    --- Whether a goal belongs to the step begun last.
+    ---@param kind string
+    ---@param goal table
+    ---@return boolean
+    local function continues(kind, goal)
+        if not current or current.kind ~= kind or #before > 0 or (current.group ~= nil) ~= (goal.group ~= nil) then
+            return false
+        elseif kind ~= "complete" then
+            return current.person == (goal.npc or goal.object or goal.item)
+        elseif isSplit and current.quests[1].id ~= goal.quest then
+            return false
+        end
+        local _, point = placeOf(goal, who)
+        local yards = point and current.at and ns.Journey.Distance(point, current.at)
+        return not point or not current.at or yards ~= nil and yards <= SAME_AREA_YARDS
+    end
+
+    ---@type table|nil
+    local way
+    for index, raw in ipairs(Access.Each(step.goals)) do
+        position = index
+        if Access.Ask("Guides", "Matches", raw.only, who) then
+            local goal = localized(raw)
+            local kind = type(goal.quest) == "number" and WORK[goal.t] or nil
+            -- Optional quests wait for luck or company, so nothing may depend on them.
+            local isExtra = goal.optional and not (kind == "complete" and sure[goal.quest])
+            if kind and not isExtra and hasProfession(goal) then
+                if not continues(kind, goal) then
+                    current = open(kind, goal)
+                    current.group = goal.group
+                end
+                ---@cast current GFPolestarStep
+                addQuest(current, goal)
+                if kind == "complete" then
+                    say(current, "texts", Access.PlainText(goal))
+                    for _, name in ipairs(creaturesOf(goal)) do
+                        current.creatures[#current.creatures + 1] = not tContains(current.creatures, name) and name or nil
+                    end
+                    if goal.t == "use" and goal.item and not tContains(current.uses, goal.item) then
+                        current.uses[#current.uses + 1] = goal.item
+                    end
+                end
+                if kind == "accept" and goal.itemName and not (goal.npc or goal.object) then
+                    say(current, "texts", ns.L.OWN_USE_ITEM:format(goal.itemName))
+                    current.uses[#current.uses + 1] = goal.item
+                end
+                say(current, "tips", goal.note)
+            elseif kind or goal.optional then
+                current = nil -- nothing the quests need
+            elseif goal.t == "use" and goal.item then
+                before[#before + 1] = goal
+            elseif goal.t == "collect" or goal.t == "buy" then
+                if goal.item then
+                    current = open("collect", goal)
+                    current.items = { { id = goal.item, count = tonumber(goal.count) or 1 } }
+                    current.creatures = creaturesOf(goal)
+                    say(current, "texts", Access.PlainText(goal))
+                    say(current, "tips", goal.note)
+                end
+            elseif goal.t == "level" and goal.level then
+                current = open("grind", goal)
+                current.level = goal.level
+                say(current, "tips", goal.note)
+            elseif goal.t == "getfp" and not ns.Flights.IsKnown(goal.node) then
+                current = open("flight", goal)
+                current.place = current.place and { name = Access.Clean(goal.location or ""), map = current.place.map,
+                    x = current.place.x, y = current.place.y, isNpc = false }
+                say(current, "tips", goal.note)
+            elseif goal.t == "enter" and Access.DUNGEONS[goal.location] then
+                current = open("enter", goal)
+                current.dungeon = { area = Access.DUNGEONS[goal.location], name = Access.DungeonName(goal.location) }
+                current.needs = setmetatable({ dungeon = dungeonTag(goal.location) }, { __index = needs })
+            elseif goal.t == "goto" and goal.map then
+                way = way or goal
+            end
+        end
+    end
+    if #list == 0 and way then
+        local own = open("visit", way)
+        own.note = Access.Clean(way.text or step.title)
+        if not own.place or own.note == "" then
+            list[1] = nil
+        end
+    end
+    -- What Polestar says about the whole step belongs to its work.
+    ---@type GFPolestarStep|nil
+    local main = list[1]
+    for _, own in ipairs(list) do
+        if own.kind == "complete" then
+            main = own
+            break
+        end
+    end
+    if main then
+        say(main, "tips", step.note)
+    end
+    return list
+end
+
+---@param text any
+---@return string|nil
+local function labelOf(text)
+    return type(text) == "string" and "ps" .. text:gsub("[^%w]", "") or nil
+end
+
+---@param ref GFGuideRef
+---@param steps table[]
+---@param chapter number
+---@param firstUid number
+---@param isSplit boolean|nil
+---@return GFRouteChapter
+local function read(ref, steps, chapter, firstUid, isSplit)
+    local who = Access.Ask("Compat", "GetPlayerInfo") or {}
+    ---@type GFPolestarStep[], number[]
+    local list, lines = {}, {}
+    local sure = sureQuests(steps, who)
+    ---@type string|nil  of a step this character does not have
+    local pending
+    for index, step in ipairs(steps) do
+        pending = labelOf(step.label) or pending
+        for _, own in ipairs(translate(step, who, sure, isSplit)) do
+            own.label, pending = pending, nil
+            own.after = labelOf(step.along)
+            own.conditions = own.needs.conditions
+            local isSure = own.kind ~= "complete" and own.kind ~= "turnin"
+            ---@type number[]
+            local quests = {}
+            for i, quest in ipairs(own.quests) do
+                quests[i], isSure = quest.id, isSure or sure[quest.id] == true
+            end
+            if not isSure then
+                -- Polestar passes over quests the character does not have.
+                own.conditions = { { tag = CONDITIONS.onquest, quests = quests }, unpack(own.conditions) }
+            end
+            list[#list + 1] = own
+            lines[#lines + 1] = index * LINES_PER_STEP + math.min(own.goal, LINES_PER_STEP) - 1
+        end
+    end
+    local made = Adapter.MakeSteps(list, firstUid)
+    assert(#made == #list, "steps are missing")
+    local low, high = Adapter.Levels(ref)
+    low = low or UnitLevel("player")
+    high = high or low
+    for i, step in ipairs(made) do
+        local needs = list[i].needs
+        step.chapter, step.line, step.level = chapter, lines[i], low + (high - low) * (i - 1) / #made
+        step.dungeon, step.dungeonSkip = needs.dungeon, needs.dungeonSkip
+        step.isGroup, step.isSolo = needs.isGroup, needs.isSolo
+    end
+    return { name = ref.name, steps = made, tips = 0 }
+end
+
+---@type GFStepReader
+local Reader = {}
+Adapter.readers[Polestar.id] = Reader
+
+function Reader.ReadChapter(ref, chapter, firstUid, isSplit)
+    local steps, isFresh = Access.Ask("Guides", "Peek", ref.id)
+    if type(steps) ~= "table" then
+        return nil, ref.name
+    end
+    local ok, result = pcall(read, ref, steps, chapter, firstUid, isSplit)
+    Access.Ask("Guides", "Unpeek", ref.id, isFresh)
+    if not ok then
+        return nil, tostring(result)
+    end
+    return result, nil
+end
+
+function Reader.CurrentStep(ref, chapter)
+    local active = Polestar.GetActive()
+    local index = active and active.id == ref.id and Access.Ask("Engine", "GetStepIndex")
+    for i, step in ipairs(index and chapter.steps or {}) do
+        if step.line >= index * LINES_PER_STEP then
+            return i
+        end
+    end
+    return nil
+end
+
+function Reader.Identify(ref)
+    return table.concat({ PRINT_MARK, ref.id, Polestar.Version(ref.id) }, "\n")
+end

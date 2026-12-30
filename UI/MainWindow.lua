@@ -26,7 +26,7 @@ local Window = {
     wish = "any",
     ---@type table<string, boolean>
     expanded = {},
-    ---@type "recommended"|"ideal"|"all"|"own"|"yes"|"no"
+    ---@type "recommended"|"ideal"|"favorites"|"all"|"own"|"yes"|"no"
     category = "recommended",
     query = "",
     ---@type number|nil, number|nil  only guides between these levels
@@ -36,6 +36,8 @@ local Window = {
     ideal = { target = ns.Composer.MAX_LEVEL, dungeons = false, guides = true, picks = nil, isParty = false, isShared = false, groupQuests = false, skipCollect = false },
     ---@type table<string, boolean>  groups closed while the filter is on
     folded = {},
+    ---@type table<string, boolean>  closed addons in the lists of guides
+    closedSources = {},
     ---@type string|nil  name of the dungeon whose guides are listed
     dungeon = nil,
     ---@type GFItemVerdict, number|nil, GFItemReport[]|nil  quest items in the bags
@@ -45,7 +47,7 @@ ns.MainWindow = Window
 
 ---@alias GFArea "library"|"route"|"settings"|"map"
 
-local RAIL_WIDTH, SIDE_WIDTH, BROWSE_WIDTH, DETAIL_WIDTH = 84, 212, 474, 430
+local RAIL_WIDTH, SIDE_WIDTH, BROWSE_WIDTH, DETAIL_WIDTH = 84, 212, 534, 370
 local LIST_WIDTH, MAP_WIDTH = 316, 800
 local MAP_HEIGHT = math.floor(MAP_WIDTH * 668 / 1002)
 local HEADER_HEIGHT, CARD_HEIGHT, CONTROLS_HEIGHT = 56, 66, 42
@@ -53,14 +55,19 @@ local WINDOW_WIDTH = RAIL_WIDTH + LIST_WIDTH + MAP_WIDTH
 local WINDOW_HEIGHT = HEADER_HEIGHT + MAP_HEIGHT + CARD_HEIGHT + CONTROLS_HEIGHT
 -- Heads of the columns: with a large title, and beside the map.
 local PAGE_TOP, LIST_TOP, FOOTER_HEIGHT, TAB_HEIGHT = 92, 132, 56, 34
+local BUTTON_ROW = 36 -- from one row of buttons to the next
 -- Lines above the steps, below the logo: way back while adapting, name, series.
 local EDIT_LINE, NAME_LINE, SERIES_LINE = -75, -94, -115
 local PADDING, GAP, WIDE = 16, 8, 24
+local FILTER_WIDTH = 250
 local RAIL_ROW, RAIL_ICON, EMBLEM_SIZE = 62, 22, 46
 local RAIL_GAP, RAIL_RULE = 28, 36 -- between the guides and the tools beside them
 local GLYPH, TAB_PADDING = 28, 11
+-- Dark ground behind the buttons in the corner, where a map lies below them.
+local CORNER_HEIGHT, CORNER_EDGE, CORNER_GAP, CORNER_COLOR = 34, 8, 2, { 0.02, 0.02, 0.06, 0.7 }
 local CARD_LEFT, CARD_ARROWS = 66, 64
 local WALK_REFRESH_SECONDS = 1
+local RULE_LEVELS = 28 -- of the lines between the columns, above everything on a map
 local LEGEND_LEVELS = 40 -- above map and tree
 local BUTTON_WIDTH = 100 -- until a button gets its text
 local SLIDER_WIDTH = MAP_WIDTH - (GLYPH + PADDING + GAP) * 2
@@ -184,16 +191,21 @@ function Window:CreateGrounds()
     facets:SetPoint("TOPLEFT", 1, -1)
     facets:SetPoint("TOPRIGHT", -1, -1)
 
+    -- Above the maps, which reach up to the lines beside them.
+    local lines = CreateFrame("Frame", nil, frame)
+    lines:SetAllPoints()
+    lines:SetFrameLevel(frame:GetFrameLevel() + RULE_LEVELS)
     ---@param isUpright boolean
     ---@return Texture|table
     local function rule(isUpright)
-        local line = Theme.Rule(frame)
+        local line = Theme.Rule(lines)
         if isUpright then
             line:SetHeight(WINDOW_HEIGHT - 2)
         end
         return line
     end
     self.railRule, self.columnRule, self.detailRule = rule(true), rule(true), rule(true)
+    self.detailRule:SetVertexColor(unpack(Theme.colors.solidBorder))
     self.railRule:SetPoint("TOPLEFT", RAIL_WIDTH, -1)
     self.detailRule:SetPoint("TOPLEFT", RAIL_WIDTH + SIDE_WIDTH + BROWSE_WIDTH, -1)
     self.cardRule = rule(false)
@@ -362,16 +374,13 @@ function Window:CreateMap()
     self.tree.onNodeClick = self.canvas.onNodeClick
     self.tree.onNodeMenu = self.canvas.onNodeMenu
 
-    self.notice = ns.Notice.New(frame, MAP_WIDTH)
-    self.notice.frame:SetPoint("TOPLEFT", self.canvas.frame)
-    self.notice.frame:SetFrameLevel(frame:GetFrameLevel() + 45)
     self.menu = ns.Menu.New(frame)
 end
 
---- Bar with the levels above the guides.
+--- Field with the levels, beside the title of the guides.
 ---@return GFLevelRange
 function Window:CreateLevelFilter()
-    return ns.LevelRange.New(self.frame, BROWSE_WIDTH - WIDE * 2, ns.Composer.MAX_LEVEL, function(from, to)
+    return ns.LevelRange.New(self.frame, FILTER_WIDTH, ns.Composer.MAX_LEVEL, function(from, to)
         self.levelFrom, self.levelTo, self.folded = from, to, {}
         if self.levelFilter.frame:IsShown() then
             self:ShowGuides()
@@ -390,7 +399,20 @@ function Window:CreateHeads()
     self.compactButton = Theme.GlyphButton(frame, GLYPH, "sidebar", function()
         self:SetCompact(not GuideFusionDB.isCompact)
     end, function(tooltip) tooltip:SetText(GuideFusionDB.isCompact and L.SHOW_SIDEBAR or L.HIDE_SIDEBAR) end)
-    self.compactButton:SetPoint("RIGHT", close, "LEFT", -2, 0)
+    self.starButton = Theme.GlyphButton(frame, GLYPH, "star", function() self:ToggleFavorite(self.ref) end, function(tooltip)
+        tooltip:SetText(ns.Favorites.Has(self.ref) and L.FAVORITE_REMOVE or L.FAVORITE_ADD)
+    end)
+    self.starButton:SetPoint("RIGHT", close, "LEFT", -CORNER_GAP, 0)
+    self.starButton:SetFrameLevel(close:GetFrameLevel())
+    self.compactButton:SetFrameLevel(close:GetFrameLevel())
+    for _, button in ipairs({ close, self.starButton, self.compactButton }) do
+        button.wash:SetTexture(Theme.Media("disc")) -- as round as the ground below
+    end
+    self.corner = CreateFrame("Frame", nil, frame)
+    self.corner:SetHeight(CORNER_HEIGHT)
+    self.corner:SetPoint("RIGHT", close, "RIGHT", CORNER_EDGE, 0)
+    self.corner:SetFrameLevel(close:GetFrameLevel() - 1)
+    Theme.Stretched(self.corner, "BACKGROUND", "disc", CORNER_COLOR, CORNER_HEIGHT / 2, 0.5)
 
     local pageLeft = RAIL_WIDTH + SIDE_WIDTH + WIDE
     self.pageTitle = Theme.Text(frame, "display", Theme.colors.bright)
@@ -405,12 +427,12 @@ function Window:CreateHeads()
     end)
     self.wishTabs.frame:SetPoint("TOPLEFT", pageLeft - TAB_PADDING, -PAGE_TOP + 8)
     self.levelFilter = self:CreateLevelFilter()
-    self.goalSlider = ns.LevelRange.New(self.list.frame, BROWSE_WIDTH - WIDE * 2, ns.Composer.MAX_LEVEL, function(_, target)
+    self.goalSlider = ns.LevelRange.New(self.list.frame, BROWSE_WIDTH - WIDE * 2 - 4, ns.Composer.MAX_LEVEL, function(_, target)
         self.ideal.target = target
         self:ShowGuides()
     end, true)
     self.goalSlider.frame:Hide()
-    self.levelFilter.frame:SetPoint("TOPLEFT", pageLeft, -PAGE_TOP + 8)
+    self.levelFilter.frame:SetPoint("RIGHT", frame, "TOPLEFT", pageLeft + BROWSE_WIDTH - WIDE * 2 - 4, -48)
 
     local listLeft = RAIL_WIDTH + PADDING
     self.title = Theme.Text(frame, "title", Theme.colors.bright)
@@ -437,7 +459,7 @@ function Window:CreateHeads()
             self:SetScope(isWhole)
         end
     end)
-    self.scopeTabs.frame:SetPoint("BOTTOMRIGHT", self.canvas.frame, "TOPRIGHT", -PADDING - GLYPH * 2 - GAP, 0)
+    self.scopeTabs.frame:SetPoint("BOTTOMRIGHT", self.canvas.frame, "TOPRIGHT", -PADDING - (GLYPH + CORNER_GAP) * 3 - GAP, 0)
 end
 
 --- Leaves the editor. Changes are only given up after a question.
@@ -469,6 +491,14 @@ function Window:CreateFooter()
             self:StartGuide()
         end
     end)
+    self.tabButton = Theme.Button(footer, BUTTON_WIDTH, function()
+        if self.panel.route then
+            self:StartRoute(true)
+        else
+            self:StartGuide(true)
+        end
+    end)
+    self.tabButton.SetIcon("plus", L.TAB_START)
     self.routeButton = Theme.Button(footer, BUTTON_WIDTH, function() self:ShowMap() end)
     self.routeButton.SetLabel(L.SHOW_ROUTE)
     self.adaptButton = Theme.Button(footer, BUTTON_WIDTH, function() self:AdaptGuide() end)
@@ -589,7 +619,7 @@ end
 
 --- The list stands beside the map or in the library, where guides have tabs or a filter above them.
 function Window:PlaceLists()
-    local hasTabs = self.area == "library" and self.mode == "guides" and not self:IsIdealPage()
+    local hasTabs = self:HasWishTabs()
     local place = self.area == "library" and (hasTabs and "tabs" or self.mode == "items" and "items" or "library") or self.area
     if place == self.listPlace then
         return
@@ -597,7 +627,7 @@ function Window:PlaceLists()
     self.listPlace = place
     if self.area == "route" then
         self.list.frame:SetPoint("TOPLEFT", RAIL_WIDTH + 4, -LIST_TOP)
-        self.list:Resize(LIST_WIDTH - 6, WINDOW_HEIGHT - LIST_TOP - FOOTER_HEIGHT)
+        self.footerHeight = nil -- the buttons say how much is left for the list
     elseif self.area == "library" then
         local top = PAGE_TOP + (hasTabs and TAB_HEIGHT or 0)
         self.list.frame:SetPoint("TOPLEFT", RAIL_WIDTH + SIDE_WIDTH + WIDE - 12, -top)
@@ -780,7 +810,7 @@ function Window:RefreshControls()
     self.backButton:SetShown(area == "route" and isEditing)
     self.editTitle:SetShown(area == "route" and isEditing)
     self.scopeTabs.frame:SetShown(isMap and not isEditing)
-    self.compactButton:SetShown(isMap and not isEditing)
+    self:RefreshCorner(isMap, isEditing)
     local hint = isEditing and L.TAKE_OUT_HINT or L.TARGET_HINT
     self.canvas.menuHint, self.tree.menuHint = hint, hint
 
@@ -806,6 +836,60 @@ function Window:RefreshControls()
         end
     end
     self:RefreshScan()
+end
+
+--- The buttons in the corner: list, star and cross, on a dark ground above a map.
+---@param isMap boolean
+---@param isEditing boolean
+function Window:RefreshCorner(isMap, isEditing)
+    local isOnGuide = isMap or self.area == "library" and self.mode ~= "items" and not self:IsIdealPage()
+    local hasStar = isOnGuide and self.ref ~= nil and not isEditing and not self.isCreating
+    self.starButton:SetShown(hasStar)
+    if hasStar then
+        local isFavorite = ns.Favorites.Has(self.ref)
+        self.starButton.icon:SetTexture(Theme.Media(isFavorite and "star-on" or "star"))
+        self.starButton.icon:SetVertexColor(unpack(isFavorite and Theme.colors.accent or Theme.colors.text))
+    end
+    self.compactButton:SetShown(isMap and not isEditing)
+    self.compactButton:SetPoint("RIGHT", hasStar and self.starButton or self.closeButton, "LEFT", -CORNER_GAP, 0)
+    local count = 1 + (hasStar and 1 or 0) + (self.compactButton:IsShown() and 1 or 0)
+    self.corner:SetShown(isMap or hasStar)
+    self.corner:SetWidth(count * GLYPH + (count - 1) * CORNER_GAP + CORNER_EDGE * 2)
+end
+
+--- Puts the buttons where they are on every page: the most important one fills the first row,
+--- the others share the second.
+function Window:PlaceButtons()
+    ---@type table[]
+    local others = {}
+    ---@type table|nil
+    local main
+    for _, button in ipairs({ self.startButton, self.routeButton, self.backButton, self.adaptButton }) do
+        if button:IsShown() then
+            if main then
+                others[#others + 1] = button
+            else
+                main = button
+            end
+        end
+    end
+    local room, y = self.footer:GetWidth(), #others > 0 and BUTTON_ROW / 2 or 0
+    local height = FOOTER_HEIGHT + (#others > 0 and BUTTON_ROW or 0)
+    self.footer:SetHeight(height)
+    if main then
+        main:SetPoint("LEFT", 0, y)
+        main:SetWidth(room - (self.tabButton:IsShown() and self.tabButton:GetWidth() + GAP or 0))
+    end
+    self.tabButton:SetPoint("RIGHT", 0, y)
+    local width = (room - GAP * (#others - 1)) / math.max(1, #others)
+    for i, button in ipairs(others) do
+        button:SetPoint("LEFT", (i - 1) * (width + GAP), -y)
+        button:SetWidth(width)
+    end
+    if self.area == "route" and self.footerHeight ~= height then
+        self.footerHeight = height
+        self.list:Resize(LIST_WIDTH - 6, WINDOW_HEIGHT - LIST_TOP - height)
+    end
 end
 
 --- Lines below the guide's name and the buttons for the guide. What is not possible right
@@ -840,14 +924,15 @@ function Window:RefreshButtons(isEditing, isActive)
     self.startButton.SetLabel(isEditing and L.ROUTE_START or isIdeal and L.IDEAL_CREATE
         or canDelete and L.ITEM_DELETE or L.START_GUIDE)
     self.startButton.SetStyle(problem and "off" or canDelete and "secondary" or "primary", problem)
+    -- Only where another guide would have to make room.
+    local ref = hasGuide and (isEditing and ns.RouteAdapter.RefOf(self.panel.route, 1) or self.ref)
+    self.tabButton:SetShown(ref and not isRunning and Sources.GetActive() ~= nil and not ns.Tabs.Has(ref) or false)
+    problem = problem or #ns.Tabs.List() >= ns.Tabs.MAX and L.TAB_FULL:format(ns.Tabs.MAX) or nil
+    self.tabButton.SetStyle(problem and "off" or "secondary", problem or L.TAB_START_HINT)
     self.routeButton:SetShown(hasGuide and isLibrary)
     self.routeButton.SetStyle(isRunning and "primary" or "secondary")
-    self.adaptButton:SetShown(hasGuide and not isEditing)
-    local left = 0
-    for _, button in ipairs({ self.startButton, self.backButton, self.routeButton, self.adaptButton }) do
-        button:SetPoint("LEFT", left, 0)
-        left = left + (button:IsShown() and button:GetWidth() + GAP or 0)
-    end
+    self.adaptButton:SetShown(hasGuide and not isEditing and Sources.CanAdapt(self.ref))
+    self:PlaceButtons()
 end
 
 --- Scrolls the steps to the shown one.
@@ -874,9 +959,7 @@ end
 --- Tells about a problem in the window. The chat keeps it for later.
 ---@param text string
 function Window:Complain(text)
-    print("|cff18d2ffGuideFusion|r: " .. text)
-    Settings.PlaySound("notice")
-    self.notice:Show(text, true)
+    ns.Notice.Fail(text)
 end
 
 --- Shows the window, also while it is just fading out.
@@ -1162,22 +1245,25 @@ function Window:ShowWalks()
     self:Render()
 end
 
-function Window:StartGuide()
+---@param isBeside boolean|nil  in a new tab, the running guide keeps its own
+function Window:StartGuide(isBeside)
     if not self.ref or self:IsActiveRef() then
         return
     end
-    local source = Sources.Get(self.ref.sourceId)
-    if source then
-        local ok, err = source.Activate(self.ref)
-        if ok then
-            Settings.PlaySound("start")
-            self.expanded[self.ref.group] = true
-            self.mode, self.isDetached = "stations", false
-            self:ShowStations()
-            self:Follow()
-        else
-            self:Complain(tostring(err))
-        end
+    local ref, err = Sources.Adopt(self.ref)
+    local ok = false
+    if ref then
+        self.ref = ref
+        ok, err = (isBeside and ns.Tabs.Open or Sources.Activate)(ref)
+    end
+    if ok then
+        Settings.PlaySound("start")
+        self.expanded[self.ref.group] = true
+        self.mode, self.isDetached = "stations", false
+        self:ShowStations()
+        self:Follow()
+    else
+        self:Complain(tostring(err))
     end
     self:RefreshControls()
 end

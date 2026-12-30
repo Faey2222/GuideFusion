@@ -358,9 +358,9 @@ assert(window.backButton:IsShown() and window.editTitle:IsShown() and not window
 local entries, routeBefore = #panel.route.entries, panel.route
 rowNamed(LL.CUT_none).onClick() RunTimers()
 assert(panel.route.options.cut == "none" and #panel.route.entries > entries and panel.isDirty)
-assert(window.notice.frame:IsShown() and window.notice.text.text:find(LL.CUT_none, 1, true))
+assert(GuideFusionToast:IsShown() and GuideFusionToast.lines[3]:GetText():find(LL.CUT_none, 1, true))
 assert(window.time > 0 or window.goal, "place lost")
-window.notice.button:Click()
+GuideFusionToast.button:Click()
 assert(panel.route.options.cut == "grey" and #panel.route.entries == entries, "undo failed")
 -- search: found quests apart from those in the route, a clear way out
 panel.box:SetText("the") panel.box.scripts.OnTextChanged(panel.box)
@@ -386,7 +386,7 @@ window.canvas.onNodeMenu({ window.journey.nodes[victim] })
 assert(window.menu.shade:IsShown() and #window.menu.rows == 2)
 window.menu.buttons[2]:Click() RunTimers()
 assert(not window.menu.shade:IsShown() and not R.QuestsIn(panel.route)[quest], "quest is still there")
-window.notice.button:Click()
+GuideFusionToast.button:Click()
 assert(R.QuestsIn(panel.route)[quest])
 window:SeekToNode(victim) assert(window.removeButton:IsShown() and not window.adaptButton:IsShown()) window.removeButton:Click() RunTimers()
 assert(not R.QuestsIn(panel.route)[quest], "button in the card does nothing")
@@ -414,12 +414,13 @@ events(window.frame, "PLAYER_REGEN_ENABLED") assert(window.startButton.style == 
 local saved = panel.route.id
 window:StartRoute() RunTimers()
 assert(R.list[saved] and window.running:IsShown() and not window.startButton:IsShown())
-window:ShowCategory("all")
+window:ShowCategory("all") for _, r in ipairs(window.list.rows) do assert(r.text ~= R.list[saved].name) end window:ShowCategory("own")
 local own = rowNamed(R.list[saved].name)
 own.action.onClick() assert(window.menu.rows[1].text == LL.ROUTE_DELETE_SURE and R.list[saved])
 -- the quick menu offers it as well, and shows old names in the new way
 do
-    local deletes for _, r in ipairs(GF.GuideMenu.Rows()) do if r.submenu and r.text == R.list[saved].name then local s = r.submenu() deletes = s[#s] end end
+    local mine for _, r in ipairs(GF.GuideMenu.Rows()) do if r.text == LL.OWN_ROUTES then mine = r.submenu() end end
+    local deletes for _, r in ipairs(mine) do if r.submenu and r.text == R.list[saved].name then local s = r.submenu() deletes = s[#s] end end
     assert(deletes.text == LL.GUIDE_DELETE and #deletes.submenu() == 3)
     assert(GF.Theme.RouteName("Idealer Guide 25-60 2") == LL.CATEGORY_ideal .. " 25-60 2" and GF.Theme.SeriesName("GuideFusion: Idealer Guide 25-60"):find(LL.CATEGORY_ideal, 1, true) and GF.Theme.RouteName("Durotar") == "Durotar")
 end

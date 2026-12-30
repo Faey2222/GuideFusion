@@ -7,6 +7,7 @@ local Theme, Geo, Journey, Shape = ns.Theme, ns.Geo, ns.Journey, ns.Shape
 ---@field frame Frame|table
 ---@field journey GFJourney|nil
 ---@field view "zone"|"continent"|"world"
+---@field mask Texture|table|nil  shape of a picture
 ---@field onNodeClick fun(index: number)|nil
 ---@field onNodeMenu fun(nodes: GFNode[])|nil  right click on a pin
 ---@field onZoom fun(step: 1|-1)|nil
@@ -263,6 +264,7 @@ function Canvas:DrawArt(map)
         if not tile then
             tile = self.art:CreateTexture(nil, "BACKGROUND")
             self.tiles[i] = tile
+            self:Cut(tile)
         end
         local column, row = (i - 1) % columns, math.floor((i - 1) / columns)
         tile:SetTexture(file)
@@ -322,6 +324,14 @@ function Canvas.NewPicture(parent, width, height)
     return self
 end
 
+--- Gives a part of the map the shape of the picture, if it has one.
+---@param texture Texture|table
+function Canvas:Cut(texture)
+    if self.mask then
+        texture:AddMaskTexture(self.mask)
+    end
+end
+
 --- Visible part of a texture tile. Files are padded to powers of two.
 ---@param total number  size of the whole picture
 ---@param index number  tile index, from 0
@@ -356,6 +366,7 @@ function Canvas:DrawOverlays(map, layer, scaleX, scaleY)
             if not texture then
                 texture = self.art:CreateTexture(nil, "ARTWORK")
                 self.overlays[used] = texture
+                self:Cut(texture)
             end
             texture:SetTexture(overlay[i])
             texture:SetTexCoord(0, shareX, 0, shareY)

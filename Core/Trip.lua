@@ -25,6 +25,8 @@ ns.Trip = Trip
 ---@field isCurrent boolean
 
 local LOOK_SECONDS = 0.2
+-- So little movement changes nothing about the way.
+local LOOK_YARDS = 2
 local SYNC_SECONDS = 0.3
 -- Farther from the path than this means the player goes another way.
 local STRAY_YARDS = 45
@@ -62,6 +64,8 @@ local searchedFrom, lastPlayer
 
 ---@type GFNode|nil  on foot to where the guide wants to fly
 local detour
+---@type GFNode|nil  what the source itself points at for the current step
+local aim
 
 ---@return GFPathPoint|nil
 local function playerPoint()
@@ -107,14 +111,17 @@ end
 --- Where the player has to go now.
 ---@return GFNode|nil
 function Trip.Goal()
-    return Trip.target or detour or journey and goal and journey.nodes[goal] or nil
+    return Trip.target or detour or aim or journey and goal and journey.nodes[goal] or nil
 end
 
 --- What the player goes there for: waypoints on the way say nothing about it.
 ---@return GFNode|nil
 function Trip.Purpose()
     if Trip.target or detour or not (journey and goal) then
-        return Trip.target or detour
+        return Trip.target or detour or aim
+    end
+    if aim and aim.title then
+        return aim
     end
     for i = goal, #journey.nodes do
         local node = journey.nodes[i]
@@ -384,25 +391,59 @@ local function readDetour()
     return true
 end
 
+---@param ref GFGuideRef
+---@return boolean hasChanged
+local function readAim(ref)
+    local source = Sources.Get(ref.sourceId)
+    local new = source and source.GetAim and source.GetAim() or nil
+    if not aim and not new or source and source.IsSameAim and source.IsSameAim(aim, new) then
+        return false
+    end
+    aim = new
+    return true
+end
+
+--- A step may have several places. The way goes on from the one the source points at.
+---@param index number|nil  first node of the step
+---@return number|nil
+local function nodeAtAim(index)
+    if not (aim and index and journey) then
+        return index
+    end
+    local best, distance = index, math.huge
+    for i = index, #journey.nodes do
+        local node = journey.nodes[i]
+        if node.step ~= aim.step then
+            break
+        end
+        local yards = Journey.Distance(aim, node)
+        if yards and yards < distance then
+            best, distance = i, yards
+        end
+    end
+    return best
+end
+
 --- Reads which step the guide addon is at.
 local function sync()
     isSyncPending = false
     local ref, step = Sources.GetActive()
     if not isWanted() or not ref or not step then
-        journey, loadedKey, goal, detour = nil, nil, nil, nil
+        journey, loadedKey, goal, detour, aim = nil, nil, nil, nil, nil
         restart(isWanted())
         return
     end
-    local key = ref.id .. "@" .. ref.revision .. Settings.Get("wayStyle")
+    local key = ref.sourceId .. ref.id .. "@" .. ref.revision .. Settings.Get("wayStyle")
     if key ~= loadedKey then
         local source = Sources.Get(ref.sourceId)
         local chapter = source and source.ReadChapter(ref)
         journey = chapter and Journey.Build({ chapter }, ns.Geo.MapName) or nil
         loadedKey, goal = key, nil
     end
-    local following = journey and Journey.NodeForStep(journey, 1, ns.Wait.Step() or step)
+    local hasNewAim = readAim(ref)
+    local following = nodeAtAim(journey and Journey.NodeForStep(journey, 1, ns.Wait.Step() or step))
     local ahead = Settings.Get("legsAhead")
-    if readDetour() or following ~= goal or not journey or ahead ~= knownAhead then
+    if readDetour() or hasNewAim or following ~= goal or not journey or ahead ~= knownAhead then
         goal, knownAhead = following, ahead
         restart(true)
     end
@@ -493,6 +534,10 @@ function Trip.Look()
     end
     if not ride and lastPlayer and Journey.Distance(lastPlayer, player) == 0 then
         lastLook = GetTime()
+        return
+    end
+    local walked = lastPlayer and Journey.Distance(lastPlayer, player)
+    if not ride and route and walked and walked < LOOK_YARDS then
         return
     end
     local isFlying = ns.Plain(UnitOnTaxi("player"))

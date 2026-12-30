@@ -380,6 +380,56 @@ def spark(pen: Pen) -> None:
     pen.disc(50, 50, 10)
 
 
+def star_points(outer: float, inner: float) -> list[Point]:
+    return [(50 + math.sin(math.pi / 5 * i) * (inner if i % 2 else outer),
+             53 - math.cos(math.pi / 5 * i) * (inner if i % 2 else outer)) for i in range(10)]
+
+
+def star(pen: Pen) -> None:
+    star_on(pen)
+    pen.shape(star_points(27, 13), erase=True)
+
+
+def star_on(pen: Pen) -> None:
+    points = star_points(40, 19)
+    pen.shape(points)
+    pen.stroke([*points, points[0], points[1]], 7)
+
+
+def diamond(pen: Pen) -> None:
+    pen.shape([(50, 6), (94, 50), (50, 94), (6, 50)])
+
+
+# Sign of a problem.
+def alert(pen: Pen) -> None:
+    pen.shape([(50, 8), (96, 90), (4, 90)])
+    pen.box(45, 34, 55, 64, 4, erase=True)
+    pen.box(45, 70, 55, 80, 5, erase=True)
+
+
+# Labels: stretched between their left and right quarter.
+def round_ground(pen: Pen) -> None:
+    pen.box(0, 0, 100, 100, 20)
+
+
+# The same for buttons, which are higher: finer edge, smaller corners.
+def button_ground(pen: Pen) -> None:
+    pen.box(0, 0, 100, 100, 15)
+
+
+def button_edge(pen: Pen) -> None:
+    pen.box(0, 0, 100, 100, 15)
+    pen.box(3.6, 3.6, 96.4, 96.4, 11.4, erase=True)
+
+
+def round_edge(pen: Pen) -> None:
+    pen.box(0, 0, 100, 100, 20)
+    pen.box(6, 6, 94, 94, 14, erase=True)
+
+
+# Width and height of the map in the settings, and the corners of the cards below it, on the screen.
+PREVIEW, CARD_CORNER = (856, 118), 4.8
+
 ARROW_TIP, ARROW_RIGHT, ARROW_NOTCH, ARROW_LEFT = (50, 8), (84, 88), (50, 70), (16, 88)
 
 
@@ -401,6 +451,9 @@ ICONS: dict[str, tuple[Callable[[Pen], None], int]] = {
     "speaker": (speaker, 64), "keys": (keys, 64), "book": (book, 64), "steps": (steps, 64),
     "route": (route, 64), "chart": (chart, 64),
     "land": (land, 64), "globe": (globe, 64), "branch": (branch, 64), "gem": (gem_sign, 64),
+    "star": (star, 64), "star-on": (star_on, 64), "diamond": (diamond, 32), "alert": (alert, 64),
+    "button": (button_ground, 64), "button-edge": (button_edge, 64),
+    "round": (round_ground, 64), "round-edge": (round_edge, 64),
 }
 
 
@@ -429,6 +482,21 @@ def field(width: int, height: int, strength: Callable[[float, float], float]) ->
     mask.putdata([round(255 * max(0.0, min(1.0, strength(2 * (x + 0.5) / width - 1, 2 * (y + 0.5) / height - 1))))
                   for y in range(height) for x in range(width)])
     return mask
+
+
+def save_preview_mask() -> None:
+    """Round corners for the map in the settings, whose own shape is PREVIEW."""
+    size = (1024, 128)
+    mask = Image.new("L", (size[0] * 4, size[1] * 4))
+    scale = (mask.width / PREVIEW[0], mask.height / PREVIEW[1])
+    draw = ImageDraw.Draw(mask)
+    reach_x, reach_y = CARD_CORNER * scale[0], CARD_CORNER * scale[1]
+    draw.rectangle((reach_x, 0, mask.width - reach_x, mask.height), fill=255)
+    draw.rectangle((0, reach_y, mask.width, mask.height - reach_y), fill=255)
+    for x in (0, mask.width - 2 * reach_x):
+        for y in (0, mask.height - 2 * reach_y):
+            draw.ellipse((x, y, x + 2 * reach_x - 1, y + 2 * reach_y - 1), fill=255)
+    save("preview-mask", mask.resize(size, Image.Resampling.LANCZOS))
 
 
 def save_shaded(name: str, light: Image.Image, mask: Image.Image) -> None:
@@ -462,18 +530,21 @@ ARROW_REACH = 490
 BRONZE = ((0, (14, 8, 5)), (45, (88, 44, 20)), (100, (184, 102, 44)), (150, (238, 156, 80)), (205, (255, 208, 146)), (255, (255, 236, 208)))
 
 
-def in_bronze(picture: Image.Image) -> Image.Image:
-    """Turns the coloured parts to bronze; the silver only becomes a little warmer."""
+RED = ((0, (12, 4, 7)), (45, (92, 16, 26)), (100, (190, 44, 48)), (150, (246, 92, 82)), (205, (255, 170, 156)), (255, (255, 226, 220)))
+
+
+def in_bronze(picture: Image.Image, tones: tuple = BRONZE) -> Image.Image:
+    """Turns the coloured parts to bronze or red; the silver only becomes a little warmer."""
     red, green, blue, alpha = picture.split()
     light = Image.merge("RGB", (red, green, blue)).convert("L")
 
     def ramp(channel: int) -> Image.Image:
         def value(level: int) -> int:
-            for (low, start), (high, stop) in zip(BRONZE, BRONZE[1:]):
+            for (low, start), (high, stop) in zip(tones, tones[1:]):
                 if level <= high:
                     share = (level - low) / (high - low)
                     return round(start[channel] + (stop[channel] - start[channel]) * share)
-            return BRONZE[-1][1][channel]
+            return tones[-1][1][channel]
         return light.point([value(level) for level in range(256)])
     bronze = Image.merge("RGB", (ramp(0), ramp(1), ramp(2)))
     warm = Image.merge("RGB", (light.point([min(255, round(v * 1.05)) for v in range(256)]), light,
@@ -551,6 +622,7 @@ def save_frame(name: str, profile: tuple[tuple[float, Color, Color], ...], corne
     small = image.resize((FRAME, FRAME), Image.Resampling.LANCZOS)
     small.save(MEDIA / f"{name}.tga")
     in_bronze(small).save(MEDIA / f"{name}-bronze.tga")
+    in_bronze(small, RED).save(MEDIA / f"{name}-red.tga")
 
 
 def save_facets() -> None:
@@ -657,6 +729,7 @@ def main() -> None:
     # Grounds that fade out: to the right, and upwards into a picture.
     save("fade", field(128, 8, lambda x, y: ((1 - x) / 2) ** 1.4))
     save("rise", gradient(8, 128, lambda t: t * t * (3 - 2 * t)))
+    save_preview_mask()
     save_logo()
     save_round_emblem()
     shadow = Image.new("L", (64, 64))

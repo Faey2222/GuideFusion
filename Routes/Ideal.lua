@@ -51,7 +51,7 @@ function Ideal.Dungeons(level, target)
     for _, dungeon in ipairs(QuestData.Dungeons()) do
         known[dungeon.tag] = true
     end
-    for _, entry in ipairs(DungeonIndex.Dungeons(Sources.GetGuides())) do
+    for _, entry in ipairs(DungeonIndex.Dungeons(Sources.GetBases())) do
         known[entry.name] = true
     end
     local side = UnitFactionGroup("player")
@@ -109,6 +109,15 @@ local function visitsWanted(info, wish)
     return true
 end
 
+--- Whether a guide can be used for a wish. One that marks its dungeon steps always can: the
+--- steps that are not wanted are left out.
+---@param ref GFGuideRef
+---@param wish GFIdealWish
+---@return boolean
+local function isFitting(ref, wish)
+    return (Adapter.MarksDungeons(ref) or visitsWanted(DungeonIndex.Get(ref), wish)) and (not wish.team or wish.team.Allows(ref))
+end
+
 --- Guides with levels in their name that reach beyond the character's level.
 ---@param level number
 ---@param wish GFIdealWish
@@ -116,12 +125,11 @@ end
 local function choicesFor(level, wish)
     ---@type GFGuideChoice[]
     local choices = {}
-    for _, group in ipairs(DungeonIndex.Groups(Sources.GetGuides())) do
+    for _, group in ipairs(DungeonIndex.Groups(Sources.GetBases())) do
         if not Routes.Of(group.refs[1]) then
             for _, ref in ipairs(group.refs) do
                 local low, high, isMeasured = Adapter.Levels(ref)
-                local isFitting = visitsWanted(DungeonIndex.Get(ref), wish) and (not wish.team or wish.team.Allows(ref))
-                if low and high and not isMeasured and high > level and low < wish.target and low < high and isFitting then
+                if low and high and not isMeasured and high > level and low < wish.target and low < high and isFitting(ref, wish) then
                     choices[#choices + 1] = { ref = ref, low = low, high = high, hasDungeons = group.hasDungeons }
                 end
             end

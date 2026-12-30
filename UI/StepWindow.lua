@@ -21,6 +21,8 @@ local StepWindow = { isSmall = false }
 ns.StepWindow = StepWindow
 
 local READ_SECONDS = 0.25
+-- The steps ahead rarely change by themselves, so without other news they are read less often.
+local READS_PER_LIST = 4
 -- Name of the guide, below it the way through its steps.
 local TITLE_HEIGHT, TOOLS_HEIGHT = 34, 28
 local HEADER = TITLE_HEIGHT + TOOLS_HEIGHT
@@ -201,13 +203,16 @@ function StepWindow.Create()
     StepWindow.list = ns.StepList.New(frame, function() StepWindow.ShowMenu() end)
     frame:Hide()
 
-    local driver, clock = CreateFrame("Frame"), 0
+    local driver, clock, reads, isTidy = CreateFrame("Frame"), 0, 0, true
     driver:SetScript("OnUpdate", function(_, elapsed)
         clock = clock + elapsed
         if clock >= READ_SECONDS then
-            clock = 0
-            StepWindow.Read()
-            -- Again and again, because RestedXP builds some of its frames late.
+            clock, reads, isTidy = 0, (reads + 1) % READS_PER_LIST, false
+            StepWindow.Read(reads > 0)
+        elseif not isTidy and clock >= READ_SECONDS / 3 then
+            -- Again and again, because RestedXP builds some of its frames late. In a frame of its
+            -- own, like the reading of the action bar, so no single frame has to carry it all.
+            isTidy = true
             StepWindow.TidyUp()
         end
     end)
@@ -338,7 +343,8 @@ local function signatureOf(state, timers)
 end
 
 --- Reads the guide addon and draws the window if something changed.
-function StepWindow.Read()
+---@param isBrief boolean|nil  leaves out the steps ahead if the current one is still the same
+function StepWindow.Read(isBrief)
     local frame = StepWindow.frame
     -- Also while the window is hidden, because the arrow and the route follow these colours.
     if Theme.UseGuide(ns.Routes.IsForeign(Sources.GetActive())) then
@@ -385,6 +391,7 @@ function StepWindow.Read()
     end
     local signature = signatureOf(state, timers)
     if signature ~= StepWindow.signature then
+        isBrief = false
         StepWindow.signature = signature
         local isNewStep = StepWindow.PlayProgress(state)
         if isSmall then
@@ -403,7 +410,9 @@ function StepWindow.Read()
     end
     ns.GuideTabs.Place()
     if source and not isSmall and view == "full" and state.total > 0 then
-        StepWindow.list:Read(source, state.step, Settings.Get("trackerWidth") - 2, StepWindow.listHeight)
+        if not isBrief then
+            StepWindow.list:Read(source, state.step, Settings.Get("trackerWidth") - 2, StepWindow.listHeight)
+        end
     else
         StepWindow.list:Hide()
     end
@@ -1152,19 +1161,11 @@ function StepWindow.Refresh()
     StepWindow.TidyUp()
 end
 
---- Two windows with the same steps, or two arrows, only get in each other's way.
+--- Several windows with the same steps, or several arrows, only get in each other's way: those of
+--- the guide addons stay away as long as GuideFusion runs.
 function StepWindow.TidyUp()
-    local usesOtherArrow = Settings.Get("otherArrow")
-    if not usesOtherArrow then
-        StepWindow.isArrowAwake = false
-    end
     for _, source in ipairs(Sources.Available()) do
-        -- Only once, so the player can still hide it with the other addon's own option.
-        if usesOtherArrow and not StepWindow.isArrowAwake then
-            StepWindow.isArrowAwake = source.WakeArrow()
-        end
-        source.SetVisible(not Settings.Get("tracker") or Settings.Get("otherWindow"),
-            (not Settings.Get("arrow") or Settings.Get("otherArrow")) and not StepWindow.isSmall,
+        source.SetVisible(false, false,
             not Settings.Get("buttons") or Settings.Get("otherButtons"),
             not Settings.Get("worldRoute") or Settings.Get("otherPins"),
             (not Settings.Get("minimapRoute") or Settings.Get("otherPins")) and not StepWindow.isSmall)

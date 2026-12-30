@@ -56,7 +56,7 @@ local function suiting(refs, level, wish)
         if not wish or wish == "any" or (wish == "yes") == group.hasDungeons then
             for _, ref in ipairs(group.refs) do
                 local low, high, isMeasured = Adapter.Levels(ref)
-                if low and high and low <= level + SOON and (level < high or level == high and (isMeasured or low == high)) then
+                if not ref.isSide and low and high and low <= level + SOON and (level < high or level == high and (isMeasured or low == high)) then
                     local done, total = Progress.Of(ref)
                     found[#found + 1] = {
                         ref = ref, low = low, high = high, hasDungeons = group.hasDungeons, done = done, total = total,
@@ -120,7 +120,10 @@ function Advisor.Recommend(refs, level, wish)
     for _, advice in ipairs(found) do
         if not isKnown[advice.ref.name] then
             isKnown[advice.ref.name] = true
-            if Progress.IsFinished(advice.done, advice.total) then
+            local source = Sources.Get(advice.ref.sourceId)
+            -- What a catalog offers holds only what is left to do.
+            local isEmpty = source ~= nil and source.isCatalog and advice.done ~= nil and advice.total == 0
+            if isEmpty or Progress.IsFinished(advice.done, advice.total) then
                 finished = finished + 1
             else
                 distinct[#distinct + 1] = advice

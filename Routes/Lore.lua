@@ -91,7 +91,7 @@ function Lore.Read(level, target, withGroup, pause, Allows)
     local lore = { quests = {}, group = {}, levels = {}, steps = {}, sources = {} }
     ---@type { ref: GFGuideRef, low: number, high: number }[]
     local guides = {}
-    for _, group in ipairs(DungeonIndex.Groups(Sources.GetGuides())) do
+    for _, group in ipairs(DungeonIndex.Groups(Sources.GetBases())) do
         if not Routes.Of(group.refs[1]) then
             for _, ref in ipairs(group.refs) do
                 local low, high = Adapter.Levels(ref)
@@ -107,7 +107,7 @@ function Lore.Read(level, target, withGroup, pause, Allows)
     local isLone = {}
     for i, guide in ipairs(guides) do
         pause(i, #guides)
-        local chapter = Adapter.ReadChapter(guide.ref, 1, 1, true)
+        local chapter = Adapter.ReadChapter(guide.ref, 1, 1, true, true)
         ---@type table<string, GFStep[]>
         local own = {}
         for _, step in ipairs(chapter and chapter.steps or {}) do

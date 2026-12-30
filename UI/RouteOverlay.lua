@@ -9,7 +9,14 @@ local Painter, Shape = ns.RoutePainter, ns.Shape
 local Overlay = {}
 ns.RouteOverlay = Overlay
 
-local FRAME_SECONDS = 1 / 30
+local FRAME_SECONDS = 1 / 20
+-- A minimap that turns with the character shows every delay, so there the line follows faster.
+local TURN_SECONDS = 1 / 40
+-- While the character walks, the finished drawing is pushed along. Only after so many pixels
+-- its ends at the rim are off far enough to draw it anew.
+local PUSH_PIXELS = 3
+-- Turning it by less than this cannot be seen.
+local STEPS_PER_RADIAN = 300
 -- The route ends a little inside the minimap's border.
 local MINIMAP_EDGE = 0.93
 -- Yards before and after a corner that may be rounded: true to the way on the minimap,
@@ -40,6 +47,10 @@ local ZOOM_YARDS = { [0] = 466.7, 400, 333.3, 266.7, 200, 133.3 }
 ---@field face GFFace
 ---@field look GFRouteLook
 ---@field state string|nil
+---@field isTurning boolean|nil   the minimap turns with the character
+---@field drawnAt GFPathPoint|nil  where the character stood
+---@field east number|nil           pixels the drawing has been pushed since then
+---@field north number|nil
 ---@field clock number
 
 ---@param name "minimap"|"world"
@@ -106,11 +117,12 @@ local function getSign(surface, index)
     sign = Theme.Medal(surface.frame, "Button")
     sign:SetFrameLevel(surface.frame:GetFrameLevel() + 2)
     if surface.name == "world" then
+        sign.belongsToGuide = true
         sign:SetScript("OnEnter", function()
             ns.Tip:SetOwner(sign, "ANCHOR_RIGHT")
             Theme.AddNodeLines(ns.Tip, sign.stop.node)
             if sign.stop.node.step > 0 then
-                ns.Tip:AddLine(L.CLICK_SHOW, unpack(Theme.colors.muted, 1, 3))
+                ns.Tip:AddLine(L.CLICK_SHOW, unpack(Theme.guide.muted, 1, 3))
             end
             ns.Tip:Show()
         end)
@@ -142,7 +154,8 @@ local function placeSigns(surface, place)
         end
         local x, y = place(stop.node)
         local isOutside = x and y and not Painter.IsOnFace(face, x, y)
-        if isOutside and stop.isCurrent and surface.name == "minimap" then
+        local isAtRim = isOutside and stop.isCurrent and surface.name == "minimap"
+        if isAtRim then
             local share = face.halfHeight and face.radius / math.max(math.abs(x), math.abs(y))
                 or face.radius / math.sqrt(x * x + y * y)
             x, y, isOutside = x * share, y * share, false
@@ -165,11 +178,11 @@ local function placeSigns(surface, place)
             sign:SetAlpha(surface.look.alpha * (stop.isCurrent and 1 or math.max(0.6, surface.look.later)))
             sign:SetFrameLevel(surface.frame:GetFrameLevel() + (stop.isCurrent and 3 or 2))
             sign:ClearAllPoints()
-            sign:SetPoint("CENTER", surface.frame, "CENTER", x, y)
+            sign:SetPoint("CENTER", isAtRim and surface.frame:GetParent() or surface.frame, "CENTER", x, y)
             sign:Show()
             if stop.isCurrent then
                 surface.halo:ClearAllPoints()
-                surface.halo:SetPoint("CENTER", surface.frame, "CENTER", x, y)
+                surface.halo:SetPoint("CENTER", isAtRim and surface.frame:GetParent() or surface.frame, "CENTER", x, y)
                 surface.halo:SetVertexColor(color[1], color[2], color[3], surface.look.alpha)
                 surface.haloSize = shown * HALO_SCALE
                 surface.halo:SetSize(surface.haloSize, surface.haloSize)
@@ -265,23 +278,35 @@ function Overlay.DrawMinimap(elapsed)
         clear(minimap)
         return
     end
-    local facing = GetCVar("rotateMinimap") == "1" and ns.Plain(GetPlayerFacing()) or 0
+    minimap.isTurning = GetCVar("rotateMinimap") == "1"
+    local facing = minimap.isTurning and ns.Plain(GetPlayerFacing()) or 0
     local yards, width = viewRadius(), Minimap:GetWidth() / 2
     local shape = GetMinimapShape and GetMinimapShape() or "ROUND"
-    local state = ("%d|%d|%.2f|%.2f|%.4f|%.1f|%.1f|%s"):format(
-        Trip.revision, Settings.revision, player.wx, player.wy, facing, yards, width, shape)
+    local scale = width / yards
+    local sine, cosine = math.sin(facing), math.cos(facing)
+    local state = ("%d|%d|%s|%.0f|%.1f|%.1f|%s"):format(
+        Trip.revision, Settings.revision, tostring(player.instance), facing * STEPS_PER_RADIAN, yards, width, shape)
     local members = membersOf(player.instance)
     for _, member in ipairs(members) do
-        state = ("%s|%.0f|%.0f"):format(state, member.wx, member.wy)
+        state = ("%s|%.0f|%.0f"):format(state, member.wx * scale, member.wy * scale)
     end
-    local hasMoved = state ~= minimap.state
+    local drawnAt = minimap.drawnAt or player
+    -- World x grows to the west, world y to the north.
+    local east, north = (drawnAt.wx - player.wx) * -scale, (drawnAt.wy - player.wy) * scale
+    local hasMoved = state ~= minimap.state or east * east + north * north > PUSH_PIXELS * PUSH_PIXELS
     if hasMoved then
-        minimap.state = state
+        east, north = 0, 0
+    end
+    if minimap.east ~= east or minimap.north ~= north then
+        minimap.east, minimap.north = east, north
+        minimap.frame:SetPoint("CENTER", minimap.frame:GetParent(), "CENTER",
+            east * cosine + north * sine, north * cosine - east * sine)
+    end
+    if hasMoved then
+        minimap.state, minimap.drawnAt = state, player
         minimap.look = Painter.Look("minimap")
         local radius = width * MINIMAP_EDGE
         minimap.face = { radius = radius, halfHeight = shape == "SQUARE" and radius or nil }
-        local scale = width / yards
-        local sine, cosine = math.sin(facing), math.cos(facing)
         ---@param point GFPathPoint
         ---@return number|nil x
         ---@return number|nil y
@@ -289,9 +314,8 @@ function Overlay.DrawMinimap(elapsed)
             if point.instance ~= player.instance or not point.wx then
                 return nil, nil
             end
-            -- World x grows to the west, world y to the north.
-            local east, north = (player.wx - point.wx) * scale, (point.wy - player.wy) * scale
-            return east * cosine + north * sine, north * cosine - east * sine
+            local right, up = (player.wx - point.wx) * scale, (point.wy - player.wy) * scale
+            return right * cosine + up * sine, up * cosine - right * sine
         end
         local holes = { { x = 0, y = 0, radius = FREE_RADIUS } }
         for _, member in ipairs(members) do
@@ -369,7 +393,17 @@ end
 function Overlay.Create()
     if Minimap and not minimap then
         minimap = newSurface("minimap", Minimap, 1)
-        minimap.frame:SetScript("OnUpdate", function(_, elapsed) Overlay.DrawMinimap(elapsed) end)
+        minimap.frame:ClearAllPoints() -- it is pushed along, see above
+        minimap.frame:SetSize(1, 1)
+        minimap.frame:SetPoint("CENTER")
+        local waited = 0
+        minimap.frame:SetScript("OnUpdate", function(_, elapsed)
+            waited = waited + elapsed
+            if waited >= (minimap.isTurning and TURN_SECONDS or FRAME_SECONDS) then
+                Overlay.DrawMinimap(waited)
+                waited = 0
+            end
+        end)
     end
     local canvas = WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
     if canvas and not world then

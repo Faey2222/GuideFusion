@@ -142,6 +142,60 @@ def load_journal(lua: Any, folder: Path) -> None:
             load_file(lua, folder / line.strip().replace("\\", "/"), "ForeverDungeonJournal", "FDJNS")
 
 
+# What Polestar's core needs from the client before it can start.
+POLESTAR_SETUP = """
+    DONE, LOG, ITEMS = {}, {}, {}
+    local nothing = { __index = function() return function() return nil end end }
+    C_QuestLog = setmetatable({
+        GetNumQuestLogEntries = function() return #LOG, #LOG end,
+        GetInfo = function(i) return LOG[i] and { questID = LOG[i], title = "Quest " .. LOG[i], isHeader = false, level = 5 } end,
+        IsQuestFlaggedCompleted = function(id) return DONE[id] == true end, IsOnQuest = function(id) return tContains(LOG, id) end,
+        IsComplete = function() return false end, GetQuestObjectives = function() return {} end,
+    }, nothing)
+    C_Item = setmetatable({
+        GetItemCount = function(id) return ITEMS[id] or 0 end, GetItemNameByID = function(id) return "Item " .. id end,
+        GetItemSpell = function(id) return "Spell " .. id end, GetItemIconByID = function(id) return id end,
+    }, nothing)
+    GetItemCount = C_Item.GetItemCount
+    function UnitXP() return 0 end
+    function UnitXPMax() return 5000 end
+    function GetMoney() return 100 end
+    C_SkillInfo = setmetatable({}, nothing)
+    PSNS = {}
+"""
+POLESTAR_LOGIN = """
+    for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN" }) do
+        for _, frame in ipairs(ALL_FRAMES) do
+            if frame.scripts.OnEvent then frame.scripts.OnEvent(frame, event, "Polestar") end
+        end
+    end
+"""
+# The quest details of the client, where Polestar puts a button of its own.
+QUEST_DETAILS = """
+    local details = CreateFrame("Frame")
+    details.BackFrame = CreateFrame("Frame", nil, details)
+    details.BackFrame.BackButton = CreateFrame("Button", nil, details.BackFrame)
+    QuestMapFrame = { DetailsFrame = details }
+    Menu, MenuUtil = { ModifyMenu = function() end }, { CreateContextMenu = function() end }
+    PSNS.UI = PSNS.UI or {}
+    PSNS.GamepadUI = function() return false end
+"""
+
+
+def load_polestar(lua: Any, folder: Path, faction: str) -> None:
+    """The real core of Polestar with its real guides, without its windows."""
+    lua.execute((TESTS / "frame_mock.lua").read_bytes().decode("latin-1"))
+    lua.execute(POLESTAR_SETUP)
+    load_file(lua, folder / "ClientInfo.lua", "Polestar", "PSNS")
+    for name in re.findall(r'<Script file="([^"]+)"', (folder / "Core/Core.xml").read_text(encoding="utf-8")):
+        load_file(lua, folder / "Core" / name, "Polestar", "PSNS")
+    for pack in ("Polestar_Guides", f"Polestar_Guides_{faction}"):
+        for line in (folder.parent / pack / f"{pack}.toc").read_bytes().decode("latin-1").splitlines():
+            if line.strip().endswith(".lua") and not line.startswith("#"):
+                load_file(lua, folder.parent / pack / line.strip(), pack, "PSNS")
+    lua.execute(POLESTAR_LOGIN)
+
+
 def install_client_helpers(lua: Any) -> None:
     """Decompression, a clock and real zone bounds, which the router needs."""
     g = lua.globals()
@@ -227,6 +281,31 @@ def test_alone(rxp: Path, title: str, player: str) -> None:
     lua.execute('GF.Settings.Set("motion", false)')
     print(f"\n== {title}", flush=True)
     lua.execute((TESTS / "alone_tests.lua").read_bytes().decode("latin-1"))
+
+
+def test_polestar(rxp: Path, title: str, player: str, faction: str, guides: list[str]) -> None:
+    """Polestar with the given guides of RestedXP, or alone without any."""
+    lua = new_runtime(player)
+    if guides:
+        lua.execute(RXP_SETUP.replace('key == "RXP"', 'key == "RXP" or tostring(key):find("^Polestar")'))
+        for name in RXP_FILES:
+            load_file(lua, rxp / name, "RXPGuides", "RXPNS")
+        lua.execute(RXP_SETTINGS)
+        for name in guides:
+            load_file(lua, rxp / "Guides/forever" / name, "RXPGuides", "RXPNS")
+    else:
+        lua.execute(RXP_SETUP.replace('key == "RXP"', 'key == "RXP" or key == "LibStub" or tostring(key):find("^Polestar")'))
+        lua.execute("RXPNS, RXPData, RXPCData = nil, nil, nil")
+    load_questiedb(lua, rxp.parent / "QuestieDB")
+    load_polestar(lua, rxp.parent / "Polestar", faction)
+    if not guides:
+        lua.execute("LibStub = nil")
+    load_guidefusion(lua)
+    lua.execute(QUEST_DETAILS)
+    load_file(lua, rxp.parent / "Polestar/UI/QuestLinks.lua", "Polestar", "PSNS")
+    lua.execute('GF.Settings.Set("motion", false)')
+    print(f"\n== {title}", flush=True)
+    lua.execute((TESTS / "polestar_tests.lua").read_bytes().decode("latin-1"))
 
 
 HORDE = 'PLAYER = { faction = "Horde", race = "Orc", class = "WARRIOR", level = 12 }'
@@ -355,6 +434,11 @@ def main() -> None:
         if (rxp.parent / "QuestieDB").is_dir():
             jobs += [pool.submit(test_alone, rxp, "Without RestedXP, Horde 10", HORDE.replace("12", "10")),
                      pool.submit(test_alone, rxp, "Without RestedXP, Alliance 20", ALLIANCE.replace("11", "20"))]
+            if (rxp.parent / "Polestar").is_dir():
+                jobs += [pool.submit(test_polestar, rxp, "Polestar and RestedXP, Horde 12", HORDE, "Horde",
+                                     ["Horde-01-12_Durotar.lua"]),
+                         pool.submit(test_polestar, rxp, "Polestar alone, Alliance 20", ALLIANCE.replace("11", "20"),
+                                     "Alliance", [])]
         for job in jobs:
             job.result()
     print("\nall tests passed")

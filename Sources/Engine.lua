@@ -189,9 +189,34 @@ local function describeItem(element)
     element.text = name and ("%s: %d/%d"):format(name, math.min(countOf(element.id), wanted), wanted) or element.text
 end
 
+---@type table<string, fun(id: number): boolean>
+local CONDITIONS = {
+    isOnQuest = Engine.IsOnQuest, isQuestComplete = Engine.IsQuestComplete, isQuestTurnedIn = Engine.IsQuestTurnedIn,
+}
+
+--- Whether a step has a condition that none of its quests meets.
+---@param step table
+---@return boolean
+local function isPointless(step)
+    for _, element in ipairs(step.elements or {}) do
+        local test, isMet = CONDITIONS[element.tag], false
+        for _, id in ipairs(test and element.questIds or {}) do
+            isMet = isMet or test(id)
+        end
+        if test and not isMet then
+            return true
+        end
+    end
+    return false
+end
+
 --- Looks what is done of a step.
 ---@param step table
 local function check(step)
+    if isPointless(step) then
+        step.completed = true
+        return
+    end
     local hasTask, isDone = false, true
     ---@type table|nil  where a step without any task leads to
     local goal
@@ -503,6 +528,17 @@ local function split(text)
     return parts
 end
 
+---@param tag string
+---@param values string[]
+---@return table
+local function conditionOf(tag, values)
+    local ids = {}
+    for i, value in ipairs(values) do
+        ids[i] = tonumber(value)
+    end
+    return { tag = tag, questIds = ids, textOnly = true }
+end
+
 --- The commands GuideFusion writes for its own steps.
 ---@type table<string, fun(values: string[], text: string|nil): table>
 local COMMANDS = {
@@ -527,6 +563,11 @@ local COMMANDS = {
         local id = tonumber(values[1])
         return { tag = "collect", id = id, ids = { id }, qty = tonumber(values[2]), text = " " }
     end,
+    fp = function(_, text) return { tag = "fp", text = text } end,
+    use = function(values) return { tag = "use", item = tonumber(values[1]), textOnly = true } end,
+    isOnQuest = function(values) return conditionOf("isOnQuest", values) end,
+    isQuestComplete = function(values) return conditionOf("isQuestComplete", values) end,
+    isQuestTurnedIn = function(values) return conditionOf("isQuestTurnedIn", values) end,
     target = function(values) return { tag = "target", targets = { table.concat(values, ", ") }, textOnly = true } end,
     mob = function(values) return { tag = "mob", mobs = { table.concat(values, ", ") }, textOnly = true } end,
 }
@@ -557,6 +598,8 @@ function Engine.ParseGuide(text)
                 step.elements[#step.elements + 1] = { text = line:sub(3), textOnly = true }
             end
             step.gfdungeon = line:match("^#gfdungeon (.+)$") or step.gfdungeon
+            step.label = line:match("^#label (.+)$") or step.label
+            step.completewith = line:match("^#completewith (.+)$") or step.completewith
         end
     end
     return { steps = steps }
@@ -576,7 +619,7 @@ end
 ---@param name string
 ---@param kind GFActionKind
 ---@return GFActionButton
-local function targetButton(name, kind)
+function Engine.TargetButton(name, kind)
     local own = ns.Names.Local(name) or name
     return {
         kind = kind, id = own, name = own,
@@ -586,7 +629,7 @@ end
 
 ---@param id number
 ---@return GFActionButton
-local function itemButton(id)
+function Engine.ItemButton(id)
     return {
         kind = "use", id = tostring(id), name = C_Item.GetItemNameByID(id) or "", icon = C_Item.GetItemIconByID(id),
         attributes = { type = "item", item = "item:" .. id },
@@ -615,14 +658,15 @@ function Engine.GetButtons()
     for _, step in ipairs(Engine.RXPFrame.activeSteps) do
         for _, element in ipairs(step.elements or {}) do
             for _, name in ipairs(element.targets or {}) do
-                add(people, name, function() return targetButton(name, "friend") end)
+                add(people, name, function() return Engine.TargetButton(name, "friend") end)
             end
             for _, name in ipairs(element.mobs or {}) do
-                add(people, name, function() return targetButton(name, "enemy") end)
+                add(people, name, function() return Engine.TargetButton(name, "enemy") end)
             end
             local id = element.tag == "complete" and ns.QuestData.Get("Quest", element.questId, "sourceItemId")
+                or element.tag == "use" and element.item
             if type(id) == "number" and id > 0 and countOf(id) > 0 and C_Item.GetItemSpell(id) then
-                add(items, "item" .. id, function() return itemButton(id) end)
+                add(items, "item" .. id, function() return Engine.ItemButton(id) end)
             end
         end
     end

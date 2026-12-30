@@ -2,9 +2,10 @@ local _, ns = ...
 
 local L, Theme, Sources, Settings = ns.L, ns.Theme, ns.Sources, ns.Settings
 local Routes, DungeonIndex, Advisor = ns.Routes, ns.DungeonIndex, ns.Advisor
+local Origins = ns.Origins
 
 -- Changes the running guide without opening the window: recommended ones, all guides by
--- series, and the way to adapt the current one.
+-- addon and series, and the way to adapt the current one.
 ---@class GFGuideMenu
 ---@field menu GFMenu|nil
 local GuideMenu = {}
@@ -21,15 +22,11 @@ local function start(ref)
         ns.Tabs.Report(ns.Tabs.Open(ref))
         return
     end
-    local source = Sources.Get(ref.sourceId)
-    if not source then
-        return
-    end
-    local ok, err = source.Activate(ref)
+    local ok, err = Sources.Activate(ref)
     if ok then
         Settings.PlaySound("start")
     else
-        print("|cff18d2ffGuideFusion|r: " .. tostring(err))
+        ns.Notice.Fail(tostring(err))
     end
 end
 
@@ -51,9 +48,10 @@ end
 
 --- The chapters of one series.
 ---@param group GFGuideGroup
+---@param route GFRoute|nil
 ---@return GFMenuRow[]
 ---@return number|nil active
-local function groupRows(group)
+local function groupRows(group, route)
     local active = Sources.GetActive()
     ---@type GFMenuRow[], number|nil
     local rows, current = {}, nil
@@ -63,7 +61,6 @@ local function groupRows(group)
             current = i
         end
     end
-    local route = Routes.Of(group.refs[1])
     if route then
         rows[#rows + 1] = { isRule = true }
         rows[#rows + 1] = {
@@ -71,6 +68,26 @@ local function groupRows(group)
         }
     end
     return rows, current
+end
+
+--- Series that open the menu with their chapters.
+---@param rows GFMenuRow[]
+---@param entries { group: GFGuideGroup, route: GFRoute|nil }[]
+---@param origin GFGuideOrigin|nil  if they stand in the menu of their addon
+---@return number|nil active  row of the running one
+local function addSeries(rows, entries, origin)
+    local active, current = Sources.GetActive(), nil
+    for _, entry in ipairs(entries) do
+        local group, route = entry.group, entry.route
+        local isActive = active ~= nil and Origins.Holds(group, active)
+        rows[#rows + 1] = {
+            text = route and Theme.RouteName(route.name) or Origins.SeriesName(group.name, origin),
+            icon = route and "waypoint" or "book", color = isActive and Theme.colors.accent or nil,
+            submenu = function() return groupRows(group, route) end,
+        }
+        current = isActive and #rows or current
+    end
+    return current
 end
 
 ---@param isNewTab boolean|nil
@@ -84,10 +101,10 @@ function GuideMenu.Rows(isNewTab)
         rows[1] = { text = L.TAB_NEW_TITLE }
     elseif active then
         rows[1] = { text = active.name }
-        rows[2] = {
+        rows[2] = Sources.CanAdapt(active) and {
             text = L.OPTIMIZE_GUIDE, icon = "gear", color = Theme.colors.accent,
             onClick = function() ns.MainWindow:OptimizeActive() end,
-        }
+        } or nil
     end
     if #refs == 0 then
         rows[#rows + 1] = { text = Sources.EmptyHint() }
@@ -97,7 +114,14 @@ function GuideMenu.Rows(isNewTab)
         return rows
     end
     local isTitled = false
-    for i, advice in ipairs(Advisor.Recommend(refs, UnitLevel("player"))) do
+    ---@type GFGuideRef[]
+    local ready = {} -- few places, so nothing that only becomes a guide when it starts
+    for _, ref in ipairs(refs) do
+        if not Sources.Get(ref.sourceId).isCatalog then
+            ready[#ready + 1] = ref
+        end
+    end
+    for i, advice in ipairs(Advisor.Recommend(ready, UnitLevel("player"))) do
         if i > MAX_RECOMMENDED then
             break
         end
@@ -110,14 +134,46 @@ function GuideMenu.Rows(isNewTab)
     rows[#rows + 1] = { isRule = true }
     rows[#rows + 1] = { text = L.IDEAL_MENU, icon = "plus", onClick = function() ns.MainWindow:OpenIdeal() end }
     rows[#rows + 1] = { text = L.MORE_RECOMMENDED, icon = "gem", onClick = function() ns.MainWindow:OpenRecommended() end }
-    rows[#rows + 1] = { text = L.ALL_GUIDES }
+    ---@type { group: GFGuideGroup, route: GFRoute }[]
+    local own = {}
     for _, group in ipairs(DungeonIndex.Groups(refs)) do
         local route = Routes.Of(group.refs[1])
-        local title = route and Theme.RouteName(route.name) or Theme.SeriesName(group.name)
+        own[#own + 1] = route and { group = group, route = route } or nil
+    end
+    if #own > 0 then
         rows[#rows + 1] = {
-            text = title, icon = route and "waypoint" or "book",
-            color = active and active.group == group.name and Theme.colors.accent or nil,
-            submenu = function() return groupRows(group) end,
+            text = L.OWN_ROUTES, icon = "route", submenu = function()
+                ---@type GFMenuRow[]
+                local routes = {}
+                return routes, addSeries(routes, own, nil)
+            end,
+        }
+    end
+    ---@type { group: GFGuideGroup }[]
+    local entries = {}
+    for i, group in ipairs(Origins.Offered()) do
+        entries[i] = { group = group }
+    end
+    if #entries == 0 then
+        return rows
+    end
+    rows[#rows + 1] = { text = L.ALL_GUIDES }
+    local sections = Origins.Sort(entries)
+    if #sections == 1 then
+        addSeries(rows, entries, nil)
+        return rows
+    end
+    local running = active and Origins.Of(active).key
+    for _, section in ipairs(sections) do
+        local origin = section.origin
+        rows[#rows + 1] = {
+            text = origin.title, icon = "book",
+            color = origin.key == running and Theme.colors.accent or nil,
+            submenu = function()
+                ---@type GFMenuRow[]
+                local series = {}
+                return series, addSeries(series, section.entries, origin)
+            end,
         }
     end
     return rows

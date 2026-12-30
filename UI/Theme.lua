@@ -15,9 +15,12 @@ local BORDER_SIZE, BORDER_SLICE, BORDER_LEVELS, BORDER_OUTSIDE = 20, 40 / 128, 6
 local SHADOW_SIZE, SHADOW_OUTSIDE, SHADOW_SLICE = 22, 16, 20 / 64
 
 local TAB_ICON = 12
-local BADGE_HEIGHT, BADGE_PADDING, BADGE_EDGE, WIDEST_LEVELS = 17, 5, 0.45, "50-60"
+local BADGE_HEIGHT, BADGE_PADDING, WIDEST_LEVELS = 17, 6, "50-60"
 local BADGE_GAP = 8
 local BUTTON_PADDING, BUTTON_HEIGHT = 16, 28
+-- Labels with round corners: part of the picture that belongs to an end, strength of ground and edge.
+local CARD_CORNER = 8
+local ROUND_SHARE, LABEL_GROUND, LABEL_EDGE = 0.25, 0.12, 0.42
 local CHIP_PADDING, CHIP_HEIGHT, SEARCH_HEIGHT = 9, 20, 28
 
 ---@param name string
@@ -43,10 +46,12 @@ Theme.colors = {
     facet = hex("8FB4FF", 0.22),
     panel = hex("171A32"),
     border = hex("A9B4F0", 0.15),
+    solidBorder = hex("343A58"), -- the same beside a map, which would shine through
     hover = hex("18D2FF", 0.09),
     selected = hex("18D2FF", 0.2),
     track = hex("2A2E4C"),
     sunken = hex("080A18"),
+    field = hex("0B0E22", 0.72),
     timer = hex("18D2FF", 0.32),
     quiet = hex("8E9BE0", 0.06),
     card = hex("141E38", 0.7),
@@ -83,6 +88,16 @@ Theme.bronze = {
 }
 for name, color in pairs(Theme.colors) do
     Theme.bronze[name] = Theme.bronze[name] or color
+end
+
+-- And for problems: dark red.
+---@type table<string, GFColor>
+Theme.alarm = {
+    background = hex("1C0A10", 0.985), band = hex("8E2A34", 0.75), facet = hex("FF9A92", 0.24), border = hex("FFA59C", 0.2),
+    accent = hex("FF6B5E"), text = hex("EBD9D8"), muted = hex("BF9A9A"),
+}
+for name, color in pairs(Theme.colors) do
+    Theme.alarm[name] = Theme.alarm[name] or color
 end
 
 -- Colours of what belongs to the active guide: the step window, its tabs and the arrow. The
@@ -138,6 +153,10 @@ Theme.kinds = {
     dungeon = hex("DB2EEF"),
     target = hex("FF5C8A"),
 }
+
+-- How well the levels of a guide fit. As light and as strong as the blue beside them.
+---@type table<"now"|"soon"|"late", GFColor>
+Theme.fit = { now = hex("58DA98"), soon = hex("F2C44A"), late = hex("F67A6C") }
 
 --- Colours a player can choose for the way on foot.
 ---@type table<string, GFColor>
@@ -248,8 +267,7 @@ function Theme.AddNodeLines(tooltip, node)
     local _, color = Theme.Sign(node)
     tooltip:AddLine(Theme.SignText(node), unpack(color, 1, 3))
     if node.text then
-        local r, g, b = unpack(Theme.colors.text)
-        tooltip:AddLine(node.text, r, g, b, true)
+        tooltip:AddLine(node.text)
     end
 end
 
@@ -371,6 +389,22 @@ local function addSlices(shell, layer, file, color, near, size)
     right:SetPoint("BOTTOMRIGHT", bottomRight, "TOPRIGHT")
 end
 
+--- Ground and edge of a box with slightly round corners, of any height.
+---@param frame Frame|table
+---@param color GFColor
+function Theme.Card(frame, color)
+    local middle = Theme.Texture(frame, "BACKGROUND", nil, color)
+    middle:SetPoint("TOPLEFT", CARD_CORNER, -CARD_CORNER)
+    middle:SetPoint("BOTTOMRIGHT", -CARD_CORNER, CARD_CORNER)
+    addSlices(frame, "BACKGROUND", "button", color, ROUND_SHARE, CARD_CORNER)
+    Theme.CardEdge(frame)
+end
+
+---@param frame Frame|table
+function Theme.CardEdge(frame)
+    addSlices(frame, "BORDER", "button-edge", Theme.colors.border, ROUND_SHARE, CARD_CORNER)
+end
+
 --- Soft shadow around a window.
 ---@param frame Frame|table
 function Theme.Shadow(frame)
@@ -386,14 +420,14 @@ end
 ---@param frame Frame|table
 ---@param colors table<string, GFColor>|nil  Theme.guide to follow the active guide
 ---@return Frame|table
-function Theme.Border(frame, colors)
+function Theme.Border(frame, colors, file)
     local outside = BORDER_OUTSIDE
     local border = CreateFrame("Frame", nil, frame)
     border:SetFrameLevel(frame:GetFrameLevel() + BORDER_LEVELS)
     border:SetPoint("TOPLEFT", -outside, outside)
     border:SetPoint("BOTTOMRIGHT", outside, -outside)
     border:EnableMouse(false)
-    addSlices(border, "OVERLAY", "frame", (colors or Theme.colors).bright, BORDER_SLICE, BORDER_SIZE)
+    addSlices(border, "OVERLAY", file or "frame", (colors or Theme.colors).bright, BORDER_SLICE, BORDER_SIZE)
     return border
 end
 
@@ -460,12 +494,56 @@ function Theme.Facets(parent, height, share, colors)
     }
 end
 
+--- One texture in three parts, whose ends keep their form at every width.
+---@param parent Frame|table
+---@param layer string
+---@param file string    Media name
+---@param color GFColor
+---@param size number    width of an end
+---@param share number   0..0.5, part of the texture that belongs to an end
+---@return fun(r: number, g: number, b: number, a: number) setColor
+function Theme.Stretched(parent, layer, file, color, size, share)
+    local left = Theme.Texture(parent, layer, Theme.Media(file), color)
+    left:SetPoint("TOPLEFT")
+    left:SetPoint("BOTTOMLEFT")
+    left:SetWidth(size)
+    left:SetTexCoord(0, share, 0, 1)
+    local right = Theme.Texture(parent, layer, Theme.Media(file), color)
+    right:SetPoint("TOPRIGHT")
+    right:SetPoint("BOTTOMRIGHT")
+    right:SetWidth(size)
+    right:SetTexCoord(1 - share, 1, 0, 1)
+    local middle = Theme.Texture(parent, layer, Theme.Media(file), color)
+    middle:SetPoint("TOPLEFT", left, "TOPRIGHT")
+    middle:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
+    middle:SetTexCoord(math.min(share, 0.49), math.max(1 - share, 0.51), 0, 1)
+    return function(r, g, b, a)
+        for _, texture in ipairs({ left, middle, right }) do
+            texture:SetVertexColor(r, g, b, a)
+        end
+    end
+end
+
+--- Ground and edge of a small label with round corners.
+---@param frame Frame|table
+---@param height number
+---@return fun(color: GFColor) tint
+local function roundLabel(frame, height)
+    local size = math.floor(height * ROUND_SHARE + 0.5) -- whole, or a seam shows between the parts
+    local ground = Theme.Stretched(frame, "BACKGROUND", "round", Theme.colors.text, size, ROUND_SHARE)
+    local edge = Theme.Stretched(frame, "BORDER", "round-edge", Theme.colors.text, size, ROUND_SHARE)
+    return function(color)
+        ground(color[1], color[2], color[3], LABEL_GROUND)
+        edge(color[1], color[2], color[3], LABEL_EDGE)
+    end
+end
+
 --- Rounded label for a property. SetChip(text, color) fills it and returns its width.
 ---@param parent Frame|table
 ---@return table
 function Theme.Chip(parent)
-    local chip = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    Theme.Panel(chip, Theme.colors.sunken)
+    local chip = CreateFrame("Frame", nil, parent)
+    local tint = roundLabel(chip, CHIP_HEIGHT)
     chip.label = Theme.Text(chip, "small", Theme.colors.text)
     chip.label:SetPoint("CENTER")
     ---@param text string|nil  hides it without
@@ -475,12 +553,24 @@ function Theme.Chip(parent)
         self:SetShown(text ~= nil)
         self.label:SetText(text or "")
         self.label:SetTextColor(unpack(color))
-        self:SetBackdropColor(color[1], color[2], color[3], 0.1)
-        self:SetBackdropBorderColor(color[1], color[2], color[3], 0.35)
+        tint(color)
         self:SetSize(math.ceil(self.label:GetStringWidth()) + CHIP_PADDING * 2, CHIP_HEIGHT)
         return text and self:GetWidth() or 0
     end
     return chip
+end
+
+--- Ground of a field in which something is entered or set, as round as the buttons.
+---@param frame Frame|table
+---@param height number
+---@return fun(isLit: boolean) light  for the edge
+function Theme.Field(frame, height)
+    local size = height * ROUND_SHARE
+    Theme.Stretched(frame, "BACKGROUND", "button", Theme.colors.field, size, ROUND_SHARE)
+    local tint = Theme.Stretched(frame, "BORDER", "button-edge", Theme.colors.border, size, ROUND_SHARE)
+    return function(isLit)
+        tint(unpack(isLit and Theme.colors.accent or Theme.colors.border))
+    end
 end
 
 --- Field to search in. Escape and the cross empty it.
@@ -490,9 +580,9 @@ end
 ---@param onChange fun(query: string)  without spaces around
 ---@return Frame|table  with `box`
 function Theme.SearchField(parent, width, hint, onChange)
-    local frame = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    local frame = CreateFrame("Frame", nil, parent)
     frame:SetSize(width, SEARCH_HEIGHT)
-    Theme.Panel(frame, Theme.colors.sunken)
+    local light = Theme.Field(frame, SEARCH_HEIGHT)
     local icon = Theme.Texture(frame, "ARTWORK", Theme.Media("search"), Theme.colors.muted)
     icon:SetSize(13, 13)
     icon:SetPoint("LEFT", 9, 0)
@@ -517,8 +607,8 @@ function Theme.SearchField(parent, width, hint, onChange)
     local query = ""
     box:SetScript("OnEscapePressed", clear)
     box:SetScript("OnEnterPressed", function() box:ClearFocus() end)
-    box:SetScript("OnEditFocusGained", function() frame:SetBackdropBorderColor(unpack(Theme.colors.accent)) end)
-    box:SetScript("OnEditFocusLost", function() frame:SetBackdropBorderColor(unpack(Theme.colors.border)) end)
+    box:SetScript("OnEditFocusGained", function() light(true) end)
+    box:SetScript("OnEditFocusLost", function() light(false) end)
     box:SetScript("OnTextChanged", function()
         local text = box:GetText() or ""
         label:SetShown(text == "")
@@ -538,8 +628,8 @@ end
 ---@return table  frame with SetLevels
 function Theme.Badge(parent, colors)
     colors = colors or Theme.colors
-    local badge = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    Theme.Panel(badge, colors.sunken)
+    local badge = CreateFrame("Frame", nil, parent)
+    local tint = roundLabel(badge, BADGE_HEIGHT)
     badge:EnableMouse(false)
     badge.label = Theme.Text(badge, "small", colors.muted)
     badge.label:SetPoint("CENTER")
@@ -553,7 +643,7 @@ function Theme.Badge(parent, colors)
         color = color or colors.muted
         self.label:SetText(levels or "")
         self.label:SetTextColor(unpack(color))
-        self:SetBackdropBorderColor(color[1], color[2], color[3], BADGE_EDGE)
+        tint(color)
     end
     return badge
 end
@@ -592,11 +682,11 @@ function Theme.GuideName(name, ref)
         return rest, nil, nil
     end
     local level = UnitLevel("player")
-    local color = Theme.colors.done
+    local color = Theme.fit.now
     if level > high then
         color = Theme.colors.muted
     elseif level < low then
-        color = low - level <= 3 and Theme.kinds.accept or Theme.kinds.complete
+        color = low - level <= 3 and Theme.fit.soon or Theme.fit.late
     end
     return rest, low == high and tostring(low) or low .. "-" .. high, color
 end
@@ -681,9 +771,11 @@ local BUTTON_LOOKS = {
 ---@param onClick fun()
 ---@return Button|table
 function Theme.Button(parent, width, onClick)
-    local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, BUTTON_HEIGHT)
-    Theme.Panel(button, Theme.colors.action)
+    local size = BUTTON_HEIGHT * ROUND_SHARE
+    local tintGround = Theme.Stretched(button, "BACKGROUND", "button", Theme.colors.action, size, ROUND_SHARE)
+    local tintEdge = Theme.Stretched(button, "BORDER", "button-edge", Theme.colors.border, size, ROUND_SHARE)
     button.label = Theme.Text(button, "body", Theme.colors.bright)
     button.label:SetPoint("CENTER")
     ---@type GFButtonStyle, string|nil, boolean
@@ -691,9 +783,12 @@ function Theme.Button(parent, width, onClick)
 
     local function paint()
         local look, Blend = BUTTON_LOOKS[style], ns.Motion.Blend
-        button:SetBackdropColor(Blend(look.fill, look.hoverFill, light))
-        button:SetBackdropBorderColor(Blend(look.edge, look.hoverEdge, light))
+        tintGround(Blend(look.fill, look.hoverFill, light))
+        tintEdge(Blend(look.edge, look.hoverEdge, light))
         button.label:SetTextColor(Blend(look.text, look.hoverText, light))
+        if button.icon then
+            button.icon:SetVertexColor(Blend(look.text, look.hoverText, light))
+        end
     end
 
     ---@param isOver boolean
@@ -705,11 +800,23 @@ function Theme.Button(parent, width, onClick)
         end)
     end
 
+    --- Shows an icon instead of a text, which moves to the tooltip.
+    ---@param icon string  Media name
+    ---@param title string
+    function button.SetIcon(icon, title)
+        button.title = title
+        button.icon = Theme.Texture(button, "ARTWORK", Theme.Media(icon), Theme.colors.bright)
+        button.icon:SetSize(BUTTON_HEIGHT * 0.5, BUTTON_HEIGHT * 0.5)
+        button.icon:SetPoint("CENTER")
+        button:SetWidth(BUTTON_HEIGHT)
+    end
+
     --- Changes the text and fits the width to it.
     ---@param text string
     function button.SetLabel(text)
         button.label:SetText(text)
-        button:SetWidth(math.ceil(button.label:GetStringWidth()) + BUTTON_PADDING * 2)
+        button.fitting = math.ceil(button.label:GetStringWidth()) + BUTTON_PADDING * 2
+        button:SetWidth(button.fitting)
     end
 
     ---@param newStyle GFButtonStyle
@@ -724,7 +831,7 @@ function Theme.Button(parent, width, onClick)
         setOver(true)
         if tip then
             ns.Tip:SetOwner(button, "ANCHOR_TOP")
-            ns.Tip:SetText(button.label:GetText())
+            ns.Tip:SetText(button.title or button.label:GetText())
             local r, g, b = unpack(Theme.colors.text)
             ns.Tip:AddLine(tip, r, g, b, true)
             ns.Tip:Show()

@@ -20,9 +20,33 @@ local DISABLED_ALPHA = 0.4
 local SLIDER_WIDTH, VALUE_WIDTH = 190, 46
 local SWITCH_WIDTH, SWITCH_HEIGHT, SWATCH = 38, 38, 20
 local TAB_HEIGHT, TAB_PADDING = 28, 10
+local ACTION_WIDTH, CONTROL_GAP = 130, 16
 local PREVIEW_HEIGHT, FRAME_SECONDS = 118, 1 / 30
--- Colour until the map is there, and the zone for places without one (Durotar).
-local PARCHMENT, SOME_ZONE = { 0.62, 0.52, 0.36, 1 }, 1411
+local PARCHMENT = { 0.62, 0.52, 0.36, 1 } -- until the map is there
+-- The preview shows real ways, as the router finds them through Elwynn Forest for either setting: from the
+-- Westbrook Garrison past Goldshire to a task in the east, then on to the Eastvale Logging Camp.
+local PREVIEW_ZONE, CENTER_X, CENTER_Y, CORNER_REACH = 1429, 0.535, 0.726, 14
+---@type table<string, number[][]>  setting of the ways -> x and y in the zone, one after the other
+local PREVIEW_WAYS = {
+    roads = {
+        {
+            0.2417, 0.7397, 0.2463, 0.7535, 0.2646, 0.7776, 0.2944, 0.7776, 0.3220, 0.7844, 0.3380, 0.7776, 0.3564, 0.7604,
+            0.3678, 0.7432, 0.3701, 0.6916, 0.3816, 0.6744, 0.3954, 0.6675, 0.4160, 0.6675, 0.4619, 0.6950, 0.4779, 0.6950,
+            0.4940, 0.7088, 0.5238, 0.7225, 0.5582, 0.7260, 0.5880, 0.7122, 0.6109, 0.7019,
+        },
+        {
+            0.6109, 0.7019, 0.6339, 0.7363, 0.6637, 0.7397, 0.6729, 0.7363, 0.6912, 0.7122, 0.7119, 0.7122, 0.7325, 0.7260,
+            0.7852, 0.7260, 0.8288, 0.6709,
+        },
+    },
+    fast = {
+        {
+            0.2417, 0.7397, 0.2555, 0.7466, 0.2967, 0.7019, 0.3334, 0.6950, 0.3564, 0.7019, 0.4940, 0.7019,
+            0.6109, 0.7019,
+        },
+        { 0.6109, 0.7019, 0.6568, 0.6709, 0.7623, 0.6709, 0.8013, 0.6675, 0.8288, 0.6709 },
+    },
+}
 local MAP_SCALE = 1.5 -- of the map behind the preview, so its strokes are as fine as in the game
 
 ---@param parent Frame|table
@@ -61,6 +85,7 @@ end
 ---@param parent Frame|table
 ---@param item GFSetting
 ---@return fun()  shows the stored value
+---@return number width
 local function addSwitch(parent, item)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(SWITCH_WIDTH, SWITCH_HEIGHT)
@@ -83,12 +108,13 @@ local function addSwitch(parent, item)
             at = from + (to - from) * share
             knob:SetPoint("CENTER", button, "CENTER", at * 18 - 9, 0)
         end)
-    end
+    end, SWITCH_WIDTH
 end
 
 ---@param parent Frame|table
 ---@param item GFSetting
 ---@return fun()
+---@return number width
 local function addChoice(parent, item)
     ---@type GFTab[]
     local segments = {}
@@ -97,12 +123,13 @@ local function addChoice(parent, item)
     end
     local control = Theme.Tabs(parent, TAB_HEIGHT, TAB_PADDING, segments, function(choice) Settings.Set(item.key, choice) end)
     control.frame:SetPoint("RIGHT", -PADDING, 0)
-    return function() control.Select(Settings.Get(item.key)) end
+    return function() control.Select(Settings.Get(item.key)) end, control.frame:GetWidth()
 end
 
 ---@param parent Frame|table
 ---@param item GFSetting
 ---@return fun()
+---@return number width
 local function addColors(parent, item)
     ---@type table<string, Texture|table>
     local rings = {}
@@ -130,12 +157,13 @@ local function addColors(parent, item)
         for choice, ring in pairs(rings) do
             ring:SetShown(choice == Settings.Get(item.key))
         end
-    end
+    end, #item.choices * (SWATCH + 12)
 end
 
 ---@param parent Frame|table
 ---@param item GFSetting
 ---@return fun()
+---@return number width
 local function addSlider(parent, item)
     local value = Theme.Text(parent, "body", Theme.colors.bright)
     value:SetWidth(VALUE_WIDTH)
@@ -149,7 +177,7 @@ local function addSlider(parent, item)
         local stored = Settings.Get(item.key)
         value:SetText(("%g"):format(stored) .. (item.unit and " " .. item.unit or ""))
         slider:SetValue((stored - item.min) / (item.max - item.min))
-    end
+    end, SLIDER_WIDTH + 8 + VALUE_WIDTH
 end
 
 ---@type table<string, fun()>
@@ -160,31 +188,38 @@ local ACTIONS = {
 ---@param parent Frame|table
 ---@param item GFSetting
 ---@return fun()
+---@return number width
 local function addAction(parent, item)
-    local button = Theme.Button(parent, 130, ACTIONS[item.key])
+    local button = Theme.Button(parent, ACTION_WIDTH, ACTIONS[item.key])
     button.SetLabel(L["DO_" .. item.key])
     button.SetStyle("secondary")
     button:SetPoint("RIGHT", -PADDING, 0)
-    return function() end
+    return function() end, ACTION_WIDTH
 end
 
----@type table<GFSettingKind, fun(parent: table, item: GFSetting): fun()>
+---@type table<GFSettingKind, fun(parent: table, item: GFSetting): fun(), number>  number: width of the control
 local CONTROLS = {
     switch = addSwitch, choice = addChoice, color = addColors, number = addSlider, action = addAction,
 }
 
---- A path that winds from left to right through the preview.
----@param from number
----@param to number
----@param mode GFTravelMode
+--- One of the ways of the preview, in pixels from its centre.
+---@param way number[]
+---@param picture GFMapCanvas
 ---@param isCurrent boolean
 ---@return GFPixelPath
-local function samplePath(from, to, mode, isCurrent)
+local function samplePath(way, picture, isCurrent)
+    ---@type GFPathPoint[]
+    local points = {}
+    for i = 1, #way, 2 do
+        points[#points + 1] = {
+            wx = (way[i] - CENTER_X) * picture.width, wy = (CENTER_Y - way[i + 1]) * picture.height, instance = 0,
+        }
+    end
     ---@type GFPixelPath
-    local path = { xs = {}, ys = {}, n = 0, mode = mode, isCurrent = isCurrent }
-    for x = from, to, 6 do
+    local path = { xs = {}, ys = {}, n = 0, mode = "walk", isCurrent = isCurrent }
+    for _, point in ipairs(ns.Shape.Round(points, CORNER_REACH)) do
         path.n = path.n + 1
-        path.xs[path.n], path.ys[path.n] = x, 24 * math.sin(x / 62) + 8 * math.sin(x / 23)
+        path.xs[path.n], path.ys[path.n] = point.wx, point.wy
     end
     return path
 end
@@ -199,24 +234,29 @@ local function addPreview(parent, width, top)
     frame:SetSize(width, PREVIEW_HEIGHT)
     frame:SetPoint("TOPLEFT", 0, -top)
     frame:SetClipsChildren(true)
-    Theme.Texture(frame, "BACKGROUND", nil, PARCHMENT):SetAllPoints()
     local picture = ns.MapCanvas.NewPicture(frame, width * MAP_SCALE, width * MAP_SCALE * 2 / 3)
-    picture.art:SetPoint("CENTER")
+    -- Cuts the map to the shape of the cards below it.
+    picture.mask = picture.art:CreateMaskTexture()
+    picture.mask:SetTexture(Theme.Media("preview-mask"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    picture.mask:SetAllPoints(frame)
+    local ground = Theme.Texture(picture.art, "BACKGROUND", nil, PARCHMENT)
+    ground:SetAllPoints(frame)
+    ground:AddMaskTexture(picture.mask)
+    picture.art:SetPoint("CENTER", (0.5 - CENTER_X) * picture.width, (CENTER_Y - 0.5) * picture.height)
     local surface = CreateFrame("Frame", nil, frame)
     surface:SetAllPoints()
     surface:SetFrameLevel(frame:GetFrameLevel() + 5)
+    Theme.CardEdge(surface)
     local painter = Painter.New(surface)
-    local edge = width / 2 - 30
-    local first, second = -edge + (2 * edge) * 0.58, -edge + (2 * edge) * 0.84
-    first, second = -edge + math.floor((first + edge) / 6) * 6, -edge + math.floor((second + edge) / 6) * 6
-    local paths = {
-        samplePath(-edge, first, "walk", true), samplePath(first, second, "walk", false),
-        samplePath(second, edge, "fly", false),
-    }
+    ---@type table<string, GFPixelPath[]>
+    local pathsOf = {}
+    for style, ways in pairs(PREVIEW_WAYS) do
+        pathsOf[style] = { samplePath(ways[1], picture, true), samplePath(ways[2], picture, false) }
+    end
+    local paths = pathsOf.roads
     local player = Theme.Texture(surface, "OVERLAY", Theme.Media("traveller"), Theme.colors.bright)
     player:SetSize(20, 20)
-    player:SetPoint("CENTER", surface, "CENTER", paths[1].xs[1], paths[1].ys[1])
-    player:SetRotation(-math.pi / 3)
+    player:SetPoint("CENTER", surface, "CENTER", paths[1].xs[1], paths[1].ys[1]) -- all begin and end alike
     ---@type GFFace
     local face = { radius = width / 2, halfHeight = PREVIEW_HEIGHT / 2 }
     ---@type GFNodeKind[]
@@ -237,9 +277,10 @@ local function addPreview(parent, width, top)
         end
     end)
     return function()
-        local map = C_Map.GetBestMapForUnit("player")
-        local layers = map and C_Map.GetMapArtLayers(map)
-        picture:DrawArt(layers and layers[1] and map or SOME_ZONE)
+        picture:DrawArt(PREVIEW_ZONE)
+        paths = pathsOf[Settings.Get("wayStyle")] or pathsOf.roads
+        local xs, ys = paths[1].xs, paths[1].ys
+        player:SetRotation(math.atan2(ys[2] - ys[1], xs[2] - xs[1]) - math.pi / 2) -- the picture points up
         look = Painter.Look()
         painter:DrawLines(paths, #paths, look, face)
         painter:DrawMarks(paths, #paths, look, face, GetTime())
@@ -282,7 +323,6 @@ end
 ---@return number height
 local function addRow(card, item, width, top, refreshers)
     local row = CreateFrame("Frame", nil, card)
-    row:SetSize(width, ROW_HEIGHT)
     row:SetPoint("TOPLEFT", 0, -top)
     if top > 0 then
         local rule = Theme.Texture(card, "ARTWORK", nil, Theme.colors.border)
@@ -290,16 +330,24 @@ local function addRow(card, item, width, top, refreshers)
         rule:SetPoint("TOPLEFT", PADDING, -top)
     end
     local label = Theme.Text(row, "body", Theme.colors.text)
-    label:SetPoint("LEFT", PADDING, 8)
+    label:SetPoint("LEFT", row, "TOPLEFT", PADDING, 8 - ROW_HEIGHT / 2)
     label:SetText(L["SET_" .. item.key])
     local hint = Theme.Text(row, "small", Theme.colors.muted)
-    hint:SetPoint("LEFT", PADDING, -9)
     hint:SetText(L["SET_" .. item.key .. "_HINT"])
-    refreshers[#refreshers + 1] = CONTROLS[item.kind](row, item)
+    local line = hint:GetStringHeight()
+    hint:SetPoint("TOPLEFT", PADDING, line / 2 - 9 - ROW_HEIGHT / 2)
+    local refresh, taken = CONTROLS[item.kind](row, item)
+    refreshers[#refreshers + 1] = refresh
+    -- What does not fit beside the control goes on in the next line, and the row grows with it.
+    hint:SetWordWrap(true)
+    hint:SetJustifyH("LEFT")
+    hint:SetWidth(width - PADDING * 2 - taken - CONTROL_GAP)
+    local height = ROW_HEIGHT + math.ceil(math.max(0, hint:GetStringHeight() - line))
+    row:SetSize(width, height)
     if item.needs then
         refreshers[#refreshers + 1] = addCover(row, item)
     end
-    return ROW_HEIGHT
+    return height
 end
 
 ---@param definition GFSettingPage
@@ -326,8 +374,8 @@ function Page:Build(definition)
     ---@param items GFSetting[]
     local function addCard(key, items)
         addHeading(key)
-        local card = CreateFrame("Frame", nil, body, "BackdropTemplate")
-        Theme.Panel(card, Theme.colors.quiet)
+        local card = CreateFrame("Frame", nil, body)
+        Theme.Card(card, Theme.colors.quiet)
         card:SetPoint("TOPLEFT", 0, -top)
         local height = 0
         for _, item in ipairs(items) do

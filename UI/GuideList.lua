@@ -8,8 +8,11 @@ local Theme = ns.Theme
 ---@field badge string|nil      levels, in a box before the text
 ---@field badgeColor GFColor|nil
 ---@field isSection boolean|nil  title above several rows
+---@field isSource boolean|nil   title above several groups, with a line that runs out beside it
+---@field isGap boolean|nil      empty line
+---@field isDivider boolean|nil  line between two kinds of rows
 ---@field isGroup boolean|nil    title of rows that belong together, on a hairline
----@field isOpen boolean|nil     only of groups that can be folded
+---@field isOpen boolean|nil     only of titles that can be folded
 ---@field note string|nil      extra tooltip text
 ---@field isHeader boolean|nil
 ---@field isHint boolean|nil   explanation that may take several lines
@@ -26,7 +29,7 @@ local Theme = ns.Theme
 ---@field color GFColor|nil
 ---@field control Frame|table|nil  child of the list that takes the place of the text
 ---@field span number|nil      lines the control needs
----@field action { icon: string, hint: string, onClick: fun() }|nil  small button at the right edge
+---@field action { icon: string, color: GFColor|nil, hint: string, onClick: fun() }|nil  small button at the right edge
 ---@field onClick fun()|nil
 ---@field onRightClick fun()|nil
 
@@ -52,6 +55,8 @@ local PICTURE_SIZE, PICTURE_CROP = 18, 0.08
 local EDGE, TEXT_LEFT = 12, 36
 local HINT_LINE, HINT_INSET, MAX_HINT_SPAN = 14, 12, 4
 local SCROLL_ROOM = 8
+-- Title of an addon: a gem in front, a line behind.
+local GEM_SIZE, GEM_GAP, LINE_GAP = 7, 9, 12
 
 ---@param parent Frame|table
 ---@param width number
@@ -127,8 +132,6 @@ function List:CreateRow(index)
     button.wash:Hide()
     button.label = Theme.Text(button, "body", Theme.colors.text)
     button.rule = Theme.Rule(button)
-    button.rule:SetPoint("BOTTOMLEFT", EDGE, 0)
-    button.rule:SetPoint("BOTTOMRIGHT", -EDGE, 0)
     button.chevron = Theme.Texture(button, "ARTWORK", Theme.Media("expand"), Theme.colors.muted)
     button.chevron:SetSize(CHEVRON_SIZE, CHEVRON_SIZE)
     button.chevron:SetPoint("RIGHT", -EDGE, 0)
@@ -137,6 +140,13 @@ function List:CreateRow(index)
     button.hint:SetPoint("TOPLEFT", HINT_INSET, -8)
     button.hint:SetWordWrap(true)
     button.tail = Theme.Text(button, "small", Theme.colors.muted)
+    button.gem = Theme.Texture(button, "ARTWORK", Theme.Media("diamond"), Theme.colors.accent)
+    button.gem:SetSize(GEM_SIZE, GEM_SIZE)
+    button.gem:SetPoint("LEFT", EDGE, 0)
+    button.line = Theme.Texture(button, "ARTWORK", Theme.Media("fade"), Theme.colors.accent)
+    button.line:SetHeight(1)
+    button.line:SetPoint("LEFT", button.label, "RIGHT", LINE_GAP, 0)
+    button.line:SetPoint("RIGHT", button.tail, "LEFT", -LINE_GAP, 0)
     button.tailIcon = Theme.Texture(button, "ARTWORK", nil, Theme.colors.done)
     button.tailIcon:SetSize(ICON_SIZE, ICON_SIZE)
     button.tailIcon:SetPoint("RIGHT", -EDGE, 0)
@@ -156,7 +166,7 @@ function List:CreateRow(index)
         ns.Tip:Show()
     end)
     action:SetScript("OnLeave", function()
-        action.icon:SetVertexColor(unpack(Theme.colors.muted))
+        action.icon:SetVertexColor(unpack(button.row and button.row.action and button.row.action.color or Theme.colors.muted))
         ns.Tip:Hide()
     end)
     button:SetScript("OnClick", function(_, mouseButton)
@@ -265,7 +275,12 @@ end
 ---@param row GFListRow
 local function paint(button, row)
     local isTitle, isOpen = row.isGroup or row.isSection, row.isOpen
-    button.rule:SetShown(isTitle == true)
+    local height = row.isDivider and ROW_HEIGHT / 2 or 0
+    button.rule:SetShown(isTitle == true or row.isDivider == true)
+    button.rule:SetPoint("BOTTOMLEFT", EDGE + (row.indent or 0), height)
+    button.rule:SetPoint("BOTTOMRIGHT", -EDGE, height)
+    button.gem:SetShown(row.isSource == true)
+    button.line:SetShown(row.isSource == true)
     button.icon:SetShown(row.icon ~= nil or row.picture ~= nil)
     local size, crop = row.picture and PICTURE_SIZE or ICON_SIZE, row.picture and PICTURE_CROP or 0
     button.icon:SetSize(size, size)
@@ -301,6 +316,7 @@ local function paint(button, row)
     button.action:SetShown(row.action ~= nil)
     if row.action then
         button.action.icon:SetTexture(Theme.Media(row.action.icon))
+        button.action.icon:SetVertexColor(unpack(row.action.color or Theme.colors.muted))
         button.action:SetPoint("RIGHT", -right + 5, 0)
         right = right + ICON_SIZE + 10
     end
@@ -309,13 +325,16 @@ local function paint(button, row)
     button.icon:SetPoint("LEFT", EDGE + indent, 0)
     button.badge:SetLevels(row.badge, row.badgeColor)
     button.badge:SetPoint("LEFT", EDGE + indent, 0)
-    local left = row.badge and EDGE + button.badge:GetWidth() + 12 or (row.icon or row.picture) and TEXT_LEFT or EDGE
+    local left = row.badge and EDGE + button.badge:GetWidth() + 12 or (row.icon or row.picture) and TEXT_LEFT
+        or row.isSource and EDGE + GEM_SIZE + GEM_GAP or EDGE
     button.label:ClearAllPoints()
     button.label:SetPoint("LEFT", left + indent, 0)
-    button.label:SetPoint("RIGHT", -right, 0)
-    Theme.StyleText(button.label, row.isSection and "small" or "body", row.color
+    if not row.isSource then -- there the line begins where the text ends
+        button.label:SetPoint("RIGHT", -right, 0)
+    end
+    Theme.StyleText(button.label, row.isSection and "small" or row.isSource and "heading" or "body", row.color
         or row.isSection and Theme.colors.muted or row.isRunning and Theme.colors.accent
-        or (row.isSelected or row.isHeader) and Theme.colors.bright or Theme.colors.text)
+        or (row.isSelected or row.isHeader or row.isSource) and Theme.colors.bright or Theme.colors.text)
     button.label:SetText(row.label or row.text)
 end
 

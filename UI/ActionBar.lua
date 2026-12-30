@@ -39,7 +39,8 @@ function ActionBar.Create()
             ActionBar.UpdatePortraits(event == "PLAYER_TARGET_CHANGED" and "target" or "mouseover")
         end
     end)
-    local driver, clock = CreateFrame("Frame"), 0
+    -- Begins later than the step window, so both do not read in the same frame.
+    local driver, clock = CreateFrame("Frame"), READ_SECONDS / 3
     driver:SetScript("OnUpdate", function(_, elapsed)
         clock = clock + elapsed
         if clock >= READ_SECONDS then
@@ -138,8 +139,10 @@ function ActionBar.Read()
         ---@type GFActionButton[]
         local actions = {}
         if Settings.Get("buttons") then
+            local lead = Sources.GetActive()
             for _, source in ipairs(Sources.Available()) do
-                for _, action in ipairs(source.GetButtons()) do
+                -- Another addon may have a guide open that the character does not follow.
+                for _, action in ipairs((not lead or lead.sourceId == source.id) and source.GetButtons() or {}) do
                     actions[#actions + 1] = action
                 end
             end

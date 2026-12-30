@@ -468,6 +468,21 @@ function QuestData.Search(query, isWanted)
     return found, hasMore
 end
 
+--- Localized name of somebody or something.
+---@param entity "Npc"|"Object"|"Item"
+---@param id number
+---@return string|nil
+function QuestData.NameOf(entity, id)
+    return lib() and get(entity, id, "name") or nil
+end
+
+--- Short name of a dungeon.
+---@param area number
+---@return string|nil
+function QuestData.DungeonTag(area)
+    return DUNGEONS[area]
+end
+
 --- Localized name of a dungeon from RestedXP's short name.
 ---@param tag string
 ---@return string|nil

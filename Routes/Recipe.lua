@@ -437,7 +437,7 @@ function Recipe.Build(recipe, pause)
     ---@return GFRouteChapter|nil
     local function read(print, isFresh)
         if isFresh or not chapters[print] then
-            local chapter = known[print] and Adapter.ReadChapter(known[print], 1, 1, true)
+            local chapter = known[print] and Adapter.ReadChapter(known[print], 1, 1, true, not isFresh)
             if isFresh or not chapter then
                 return chapter or nil
             end

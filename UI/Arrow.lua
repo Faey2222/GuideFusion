@@ -10,6 +10,8 @@ ns.Arrow = Arrow
 
 local SIZE, WIDTH, TEXT_GAP = 54, 240, 4
 local TEXT_SECONDS = 0.2
+-- Radians. Less cannot be seen.
+local SMALLEST_TURN = 0.002
 -- The crystal has colours of its own and a second picture in bronze, the simple arrow is tinted.
 ---@type table<string, { media: string, size: number }>
 local STYLES = {
@@ -60,6 +62,7 @@ end
 
 function Arrow.Create()
     local frame = CreateFrame("Button", "GuideFusionArrow", UIParent)
+    frame.belongsToGuide = true
     frame:SetSize(SIZE, SIZE)
     frame:SetFrameStrata("MEDIUM")
     frame.shadow = Theme.Texture(frame, "BACKGROUND", Theme.Media("arrow-halo"), Theme.colors.shade)
@@ -99,7 +102,7 @@ function Arrow.Create()
         if goal then
             ns.Tip:SetOwner(frame, "ANCHOR_RIGHT")
             Theme.AddNodeLines(ns.Tip, goal)
-            ns.Tip:AddLine(Trip.target and L.ARROW_TARGET_HINT or L.ARROW_HINT, unpack(Theme.colors.muted, 1, 3))
+            ns.Tip:AddLine(Trip.target and L.ARROW_TARGET_HINT or L.ARROW_HINT, unpack(Theme.guide.muted, 1, 3))
             ns.Tip:Show()
         end
     end)
@@ -157,17 +160,20 @@ function Arrow.Refresh()
     end
 end
 
---- Whether the guide addon's arrow takes the place of this one. It knows nothing about
---- targets the player picked here, so for those this one is still needed.
----@return boolean
-local function isReplaced()
-    return Settings.Get("otherArrow") and not Trip.target and #ns.Sources.Available() > 0
-end
-
 ---@type number|nil, number|nil  shown directions, nil while there is no arrow
 local shownWay, shownFacing
 ---@type GFNode|nil
 local arrivedAt
+-- Where the character stood and looked when the arrow last came to rest.
+---@type GFPathPoint|nil, number|nil, number|nil
+local restingAt, restingFacing, restingRevision
+
+--- The same turn, the shorter way round.
+---@param angle number
+---@return number
+local function shorter(angle)
+    return math.atan2(math.sin(angle), math.cos(angle))
+end
 
 --- Moves an angle a part of the shorter way round to another one.
 ---@param from number
@@ -176,8 +182,7 @@ local arrivedAt
 ---@param elapsed number
 ---@return number
 local function follow(from, to, seconds, elapsed)
-    local off = math.atan2(math.sin(to - from), math.cos(to - from))
-    return from + off * (1 - math.exp(-elapsed / seconds))
+    return from + shorter(to - from) * (1 - math.exp(-elapsed / seconds))
 end
 
 ---@param withText boolean
@@ -185,7 +190,7 @@ end
 function Arrow.Update(withText, elapsed)
     local frame = Arrow.frame
     local riding = Trip.Riding()
-    local goal = Settings.Get("arrow") and not isReplaced() and (riding or Trip.Waypoint())
+    local goal = Settings.Get("arrow") and (riding or Trip.Waypoint())
     local player = goal and Trip.PlayerPoint()
     local facing = player and ns.Plain(GetPlayerFacing())
     local isHidden = not (goal and player and facing) or ns.StepWindow.isSmall or Settings.Get("arrowCombat") and InCombatLockdown()
@@ -194,15 +199,24 @@ function Arrow.Update(withText, elapsed)
         shownWay, shownFacing = nil, nil
         return
     end
+    -- Nothing has changed since the arrow came to rest.
+    if elapsed and not withText and restingAt and restingAt.wx == player.wx and restingAt.wy == player.wy
+        and restingFacing == facing and restingRevision == Trip.revision and frame:IsShown() then
+        return
+    end
+    restingAt = nil
     local aim, yards, isStraight = Trip.Aim(player)
     -- A flight master or dock on the way is walked to like any other place.
     local isElsewhere = riding ~= nil or not yards or RIDES[goal.mode] and isStraight
     local hasArrived = not isElsewhere and yards < (arrivedAt == goal and LEFT_YARDS or ARRIVED_YARDS)
     arrivedAt = hasArrived and goal or nil
     local showsSign = isElsewhere or hasArrived
-    frame.arrow:SetShown(not showsSign)
-    frame.shadow:SetShown(not showsSign)
-    frame.medal:SetShown(showsSign)
+    if frame.showsSign ~= showsSign then
+        frame.showsSign = showsSign
+        frame.arrow:SetShown(not showsSign)
+        frame.shadow:SetShown(not showsSign)
+        frame.medal:SetShown(showsSign)
+    end
     if showsSign then
         shownWay, shownFacing = nil, nil
         local icon, color = Theme.Sign(goal)
@@ -212,9 +226,18 @@ function Arrow.Update(withText, elapsed)
         local way = math.atan2(aim.wx - player.wx, aim.wy - player.wy)
         shownWay = elapsed and shownWay and follow(shownWay, way, WAY_SECONDS, elapsed) or way
         shownFacing = elapsed and shownFacing and follow(shownFacing, facing, TURN_SECONDS, elapsed) or facing
+        local wayLeft, facingLeft = shorter(way - shownWay), shorter(facing - shownFacing)
+        local isResting = math.abs(wayLeft) < SMALLEST_TURN and math.abs(facingLeft) < SMALLEST_TURN
+        if isResting then
+            shownWay, shownFacing = shownWay + wayLeft, shownFacing + facingLeft
+            restingAt, restingFacing, restingRevision = player, facing, Trip.revision
+        end
         local turn = shownWay - shownFacing
-        frame.arrow:SetRotation(turn)
-        frame.shadow:SetRotation(turn)
+        if isResting or not frame.turn or math.abs(frame.turn - turn) > SMALLEST_TURN then
+            frame.turn = turn
+            frame.arrow:SetRotation(turn)
+            frame.shadow:SetRotation(turn)
+        end
         local style = Settings.Get("arrowStyle")
         local media = STYLES[style].media .. (style == "crystal" and Theme.isForeign and "-bronze" or "")
         if frame.media ~= media then

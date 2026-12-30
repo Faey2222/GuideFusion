@@ -50,6 +50,8 @@ local function region(parent, kind, layer)
     parent.regions[#parent.regions + 1] = r
     return r
 end
+function Frame:CreateMaskTexture() local mask = region(self, "mask", "ARTWORK") return mask end
+function Frame:AddMaskTexture(mask) assert(mask and mask.kind == "mask" and not self.mask) self.mask = mask end
 function Frame:CreateTexture(_, layer) return region(self, "texture", layer) end
 function Frame:CreateFontString(_, layer) return region(self, "text", layer) end
 function Frame:CreateLine(_, layer) local l = region(self, "line", layer) ALL_LINES[#ALL_LINES + 1] = l return l end
