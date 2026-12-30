@@ -20,11 +20,11 @@ ns.RoutePanel = Panel
 ---@type GFCut[]
 local CUTS = { "none", "grey", "green" }
 ---@type GFOmitReason[]
-local REASONS = { "grey", "green", "missing", "blocked", "manual", "dungeon", "noDungeon", "level", "travel", "way",
+local REASONS = { "grey", "green", "optional", "group", "missing", "blocked", "manual", "dungeon", "noDungeon", "level", "travel", "way",
     "settled", "done" }
 -- Quests left out for these reasons can be taken back in.
 ---@type table<string, boolean>
-local CAN_ADD = { grey = true, green = true, missing = true, blocked = true, manual = true }
+local CAN_ADD = { grey = true, green = true, missing = true, blocked = true, manual = true, optional = true, group = true }
 local TAB_HEIGHT, TAB_PADDING, STEP_INDENT = 30, 12, 24
 local DOUBLE_CLICK_SECONDS, DISARM_SECONDS = 0.5, 5
 
@@ -220,6 +220,27 @@ function Panel:AddDungeonRows(rows)
     end
 end
 
+--- Group quests of the guide, all in one go.
+---@param rows GFListRow[]
+function Panel:AddGroupRow(rows)
+    local route = self.route
+    if not Routes.HasGroupQuests(route) then
+        return
+    end
+    local isOn = route.options.groupQuests == true
+    rows[#rows + 1] = { text = L.IDEAL_GROUP, isSection = true }
+    rows[#rows + 1] = {
+        text = L.IDEAL_GROUP_QUESTS, note = L.IDEAL_GROUP_QUESTS_NOTE, icon = isOn and "box-on" or "box",
+        iconColor = isOn and Theme.colors.accent or Theme.colors.muted,
+        onClick = function()
+            self:Change((isOn and L.REMOVED or L.ADDED):format(L.GROUP_group), function(edited)
+                edited.options.groupQuests = not isOn or nil
+                Routes.Replan(edited)
+            end)
+        end,
+    }
+end
+
 ---@param step GFStep
 ---@return string icon
 local function signOf(step)
@@ -372,6 +393,7 @@ function Panel:Rows()
         }
     end
     self:AddDungeonRows(rows)
+    self:AddGroupRow(rows)
 
     local wanted = Routes.Wanted(route)
     if #wanted > 0 or not QuestData.IsAvailable() then

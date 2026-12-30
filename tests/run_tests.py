@@ -298,6 +298,9 @@ def test_polestar(rxp: Path, title: str, player: str, faction: str, guides: list
         lua.execute("RXPNS, RXPData, RXPCData = nil, nil, nil")
     load_questiedb(lua, rxp.parent / "QuestieDB")
     load_polestar(lua, rxp.parent / "Polestar", faction)
+    load_file(lua, rxp.parent / "Polestar/QoL/QoL.lua", "Polestar", "PSNS")
+    lua.execute("PSNS.Nav = { RegisterModule = function(module) PSNS.Nav.tick = module end, HandedOff = function() return false end }")
+    load_file(lua, rxp.parent / "Polestar/Nav/Alerts.lua", "Polestar", "PSNS")
     if not guides:
         lua.execute("LibStub = nil")
     load_guidefusion(lua)

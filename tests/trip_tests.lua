@@ -281,6 +281,22 @@ do
         assert(first and after <= before + 1e-6, "walks ahead and gets farther away") PLAYER_AT = old
     end
 end
+-- beside the way, the arrow and the line lead on along it instead of straight across to it
+do
+    local old, find = PLAYER_AT, GF.Router.Find
+    local target = { wx = old[1] + 400, wy = old[2], instance = old[3], title = "Along", mode = "walk", kind = "travel", step = 1, chapter = 1 }
+    GF.Router.Find = function(from, to, callback) C_Timer.After(0, function() callback({ from, to }, 1, 400) end) return function() end end
+    clock = clock + 10 T.SetTarget(target) RunTimers()
+    for _, yards in ipairs({ 5, 12, 24 }) do
+        PLAYER_AT = { old[1] + 100, old[2] + yards, old[3] } clock = clock + 1 T.Look()
+        local spot = T.Aim(T.PlayerPoint())
+        assert(math.deg(math.atan2(yards - (spot.wy - old[2]), spot.wx - PLAYER_AT[1])) < 30, "the arrow points across at " .. yards)
+        local join = T.legs[1].points[2] assert(join.wx - PLAYER_AT[1] >= yards - 1e-6, "the line runs straight across")
+    end
+    local searches = 0 GF.Router.Find = function() searches = searches + 1 return function() end end
+    PLAYER_AT = { old[1] + 140, old[2] + 30, old[3] } clock = clock + 10 T.Look() assert(searches == 1, "keeps a way the player has left")
+    GF.Router.Find = find PLAYER_AT = old clock = clock + 10 T.SetTarget(nil) RunTimers() T.Look() RunTimers()
+end
 -- the crystal never changes its colour; the simple arrow is blue, or amber and red when the direction is off
 do
     local color local own = A.frame.arrow.SetVertexColor

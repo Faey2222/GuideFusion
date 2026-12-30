@@ -10,7 +10,7 @@ ns.RouteAdapter = Adapter
 
 -- How to take steps over from the guides of other addons.
 ---@class GFStepReader
----@field ReadChapter fun(ref: GFGuideRef, chapter: number, firstUid: number, isSplit: boolean|nil): GFRouteChapter|nil, string|nil
+---@field ReadChapter fun(ref: GFGuideRef, chapter: number, firstUid: number, isForAll: boolean|nil, isSplit: boolean|nil): GFRouteChapter|nil, string|nil
 ---@field CurrentStep fun(ref: GFGuideRef, chapter: GFRouteChapter): number|nil
 ---@field Identify fun(ref: GFGuideRef): string  the same for everyone with the same guide
 ---@type table<string, GFStepReader>  by source
@@ -48,7 +48,7 @@ local DUTY_TAGS = {
 ---@field kept number|nil    see Lore.Keep
 
 ---@class GFOwnStep
----@field kind "accept"|"complete"|"turnin"|"enter"|"grind"|"collect"|"visit"|"flight"
+---@field kind "accept"|"complete"|"turnin"|"enter"|"grind"|"collect"|"visit"|"flight"|"home"|"trainer"
 ---@field level number|nil         to reach by fighting
 ---@field quests { id: number, name: string, objectives: number, isGroup: boolean|nil, only: number|nil }[]  only: a single objective
 ---@field place GFPlace|nil
@@ -103,7 +103,8 @@ local function describe(raw, chapter, uid, level)
     local hasOtherDuty = false
     for _, element in ipairs(raw.elements or {}) do
         local tag = element.tag
-        local ids = element.questIds or element.ids and type(element.ids) == "table" and element.ids
+        -- What is collected has the ids of items there.
+        local ids = element.questIds or tag ~= "collect" and type(element.ids) == "table" and element.ids
             or element.questId and { element.questId } or nil
         local list = QUEST_TAGS[tag]
         if list and ids then
@@ -197,7 +198,7 @@ end
 function Adapter.ReadChapter(ref, chapter, firstUid, isForAll, isSplit)
     local reader = Adapter.readers[ref.sourceId]
     if reader then
-        return reader.ReadChapter(ref, chapter, firstUid, isSplit)
+        return reader.ReadChapter(ref, chapter, firstUid, isForAll, isSplit)
     end
     local rxp = Access.GetRXP()
     if not rxp then
@@ -317,6 +318,14 @@ local function writeStep(own, lines)
     end
     if own.kind == "enter" then
         add(".subzone %d >>%s", own.dungeon.area, L.OWN_ENTER:format(clean(own.dungeon.name)))
+        addAll(own.tips)
+        return
+    end
+    if own.kind == "home" or own.kind == "trainer" then
+        add(".%s >>%s", own.kind, own.kind == "home" and L.OWN_HOME:format(clean(own.note or "")) or L.OWN_TRAINER)
+        if place and place.isNpc then
+            add(".target %s", clean(place.name))
+        end
         addAll(own.tips)
         return
     end

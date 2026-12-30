@@ -364,7 +364,7 @@ end
 local EVENTS = {
     "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP",
     "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD",
-    "HEARTHSTONE_BOUND", "TAXIMAP_OPENED", "UNIT_SPELLCAST_SUCCEEDED",
+    "HEARTHSTONE_BOUND", "TAXIMAP_OPENED", "TRAINER_CLOSED", "UNIT_SPELLCAST_SUCCEEDED",
 }
 
 ---@param event string
@@ -376,6 +376,8 @@ function Engine.OnEvent(event, ...)
         signal("home")
     elseif event == "TAXIMAP_OPENED" then
         signal("fp")
+    elseif event == "TRAINER_CLOSED" then
+        signal("trainer")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spell = ...
         if ns.Plain(unit) == "player" and ns.Plain(spell) == HEARTHSTONE then
@@ -564,6 +566,8 @@ local COMMANDS = {
         return { tag = "collect", id = id, ids = { id }, qty = tonumber(values[2]), text = " " }
     end,
     fp = function(_, text) return { tag = "fp", text = text } end,
+    home = function(_, text) return { tag = "home", text = text } end,
+    trainer = function(_, text) return { tag = "trainer", text = text } end,
     use = function(values) return { tag = "use", item = tonumber(values[1]), textOnly = true } end,
     isOnQuest = function(values) return conditionOf("isOnQuest", values) end,
     isQuestComplete = function(values) return conditionOf("isQuestComplete", values) end,

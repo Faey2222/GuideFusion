@@ -684,6 +684,20 @@ function Routes.GuideDungeons(route)
     return tags
 end
 
+--- Whether the guides of the route mark quests that need others.
+---@param route GFRoute
+---@return boolean
+function Routes.HasGroupQuests(route)
+    for _, step in ipairs(route.steps) do
+        for _, reason in pairs(step.extras or {}) do
+            if reason == "group" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- Dungeons worth adding: not in the guides, right for the levels of the route.
 ---@param route GFRoute
 ---@return GFInstance[]
@@ -925,7 +939,11 @@ function Routes.Start(route)
     if not ok then
         return false, err
     end
-    return Adapter.Activate(route, activeId == route.id and uid or nil)
+    ok, err = Adapter.Activate(route, activeId == route.id and uid or nil)
+    if ok then
+        Sources.Lead(Adapter.RefOf(route, 1).sourceId)
+    end
+    return ok, err
 end
 
 --- Adapts the running route after a level up.
@@ -942,7 +960,10 @@ local function adaptRunning()
     if not Routes.Replan(route) then
         return
     end
+    -- A guide of another addon may lead at the moment, which stays like that.
+    local leader = GuideFusionRoutes.lead
     local ok, err = Routes.Start(route)
+    GuideFusionRoutes.lead = leader
     if not ok then
         say(tostring(err))
         return

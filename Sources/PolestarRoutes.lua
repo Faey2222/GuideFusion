@@ -98,6 +98,43 @@ local function hasProfession(goal)
     return not goal.profLine or (Access.Ask("Compat", "GetSkillRank", goal.profLine) or 0) >= (goal.profRank or 1)
 end
 
+--- Quests a guide leaves to the player: those it only suggests, and those that need others.
+---@param steps table[]
+---@param who table
+---@param sure table<number, boolean>
+---@return table<number, "optional"|"group">
+local function extraQuests(steps, who, sure)
+    ---@type table<number, "optional"|"group">
+    local extras = {}
+    for _, step in ipairs(steps) do
+        local needs = needsOf(step)
+        for _, goal in ipairs(needs and Access.Each(step.goals) or {}) do
+            if goal.quest and Access.Ask("Guides", "Matches", goal.only, who) then
+                local group = goal.group
+                if needs and needs.isGroup or type(group) == "table" and group.kind ~= "dungeon" then
+                    extras[goal.quest] = "group"
+                elseif goal.t == "accept" and goal.optional and not sure[goal.quest] then
+                    extras[goal.quest] = extras[goal.quest] or "optional"
+                end
+            end
+        end
+    end
+    return extras
+end
+
+--- The trainer of the character's class in the zone the guide is in.
+---@param goal table
+---@param who table
+---@return table|nil
+local function trainerOf(goal, who)
+    for _, candidate in ipairs(goal.class and Access.Each(goal.candidates) or {}) do
+        if candidate.map == goal.zone and Access.Ask("Guides", "CandidateMatches", candidate, who) then
+            return localized(candidate)
+        end
+    end
+    return nil
+end
+
 --- Quests the character gets on the way whatever happens.
 ---@param steps table[]
 ---@param who table
@@ -174,9 +211,10 @@ end
 ---@param step table
 ---@param who table
 ---@param sure table<number, boolean>
+---@param extras table<number, "optional"|"group">|nil  nil: quests the guide only suggests stay out
 ---@param isSplit boolean|nil
 ---@return GFPolestarStep[]
-local function translate(step, who, sure, isSplit)
+local function translate(step, who, sure, extras, isSplit)
     ---@type GFPolestarStep[]
     local list = {}
     local needs = needsOf(step)
@@ -223,6 +261,8 @@ local function translate(step, who, sure, isSplit)
     local function continues(kind, goal)
         if not current or current.kind ~= kind or #before > 0 or (current.group ~= nil) ~= (goal.group ~= nil) then
             return false
+        elseif kind ~= "accept" and current.quests[1].id ~= goal.quest and not (sure[goal.quest] and sure[current.quests[1].id]) then
+            return false -- each one that may be missing is passed over on its own
         elseif kind ~= "complete" then
             return current.person == (goal.npc or goal.object or goal.item)
         elseif isSplit and current.quests[1].id ~= goal.quest then
@@ -242,6 +282,7 @@ local function translate(step, who, sure, isSplit)
             local kind = type(goal.quest) == "number" and WORK[goal.t] or nil
             -- Optional quests wait for luck or company, so nothing may depend on them.
             local isExtra = goal.optional and not (kind == "complete" and sure[goal.quest])
+                and not (extras and extras[goal.quest] and not sure[goal.quest])
             if kind and not isExtra and hasProfession(goal) then
                 if not continues(kind, goal) then
                     current = open(kind, goal)
@@ -284,6 +325,15 @@ local function translate(step, who, sure, isSplit)
                 current.place = current.place and { name = Access.Clean(goal.location or ""), map = current.place.map,
                     x = current.place.x, y = current.place.y, isNpc = false }
                 say(current, "tips", goal.note)
+            elseif goal.t == "sethome" then
+                current = open("home", goal)
+                current.note = Access.Clean(goal.location or "")
+                say(current, "tips", goal.note)
+            elseif goal.t == "train" then
+                local trainer = not step.when and trainerOf(goal, who)
+                if trainer then
+                    current = open("trainer", trainer)
+                end
             elseif goal.t == "enter" and Access.DUNGEONS[goal.location] then
                 current = open("enter", goal)
                 current.dungeon = { area = Access.DUNGEONS[goal.location], name = Access.DungeonName(goal.location) }
@@ -325,18 +375,20 @@ end
 ---@param steps table[]
 ---@param chapter number
 ---@param firstUid number
+---@param isWhole boolean  with everything the guide leaves to the player
 ---@param isSplit boolean|nil
 ---@return GFRouteChapter
-local function read(ref, steps, chapter, firstUid, isSplit)
+local function read(ref, steps, chapter, firstUid, isWhole, isSplit)
     local who = Access.Ask("Compat", "GetPlayerInfo") or {}
     ---@type GFPolestarStep[], number[]
     local list, lines = {}, {}
     local sure = sureQuests(steps, who)
+    local extras = isWhole and extraQuests(steps, who, sure) or nil
     ---@type string|nil  of a step this character does not have
     local pending
     for index, step in ipairs(steps) do
         pending = labelOf(step.label) or pending
-        for _, own in ipairs(translate(step, who, sure, isSplit)) do
+        for _, own in ipairs(translate(step, who, sure, extras, isSplit)) do
             own.label, pending = pending, nil
             own.after = labelOf(step.along)
             own.conditions = own.needs.conditions
@@ -364,6 +416,12 @@ local function read(ref, steps, chapter, firstUid, isSplit)
         step.chapter, step.line, step.level = chapter, lines[i], low + (high - low) * (i - 1) / #made
         step.dungeon, step.dungeonSkip = needs.dungeon, needs.dungeonSkip
         step.isGroup, step.isSolo = needs.isGroup, needs.isSolo
+        for _, quest in ipairs(extras and list[i].quests or {}) do
+            if extras[quest.id] then
+                step.extras = step.extras or {}
+                step.extras[quest.id] = extras[quest.id]
+            end
+        end
     end
     return { name = ref.name, steps = made, tips = 0 }
 end
@@ -372,12 +430,12 @@ end
 local Reader = {}
 Adapter.readers[Polestar.id] = Reader
 
-function Reader.ReadChapter(ref, chapter, firstUid, isSplit)
+function Reader.ReadChapter(ref, chapter, firstUid, isForAll, isSplit)
     local steps, isFresh = Access.Ask("Guides", "Peek", ref.id)
     if type(steps) ~= "table" then
         return nil, ref.name
     end
-    local ok, result = pcall(read, ref, steps, chapter, firstUid, isSplit)
+    local ok, result = pcall(read, ref, steps, chapter, firstUid, not isForAll, isSplit)
     Access.Ask("Guides", "Unpeek", ref.id, isFresh)
     if not ok then
         return nil, tostring(result)

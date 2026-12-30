@@ -29,8 +29,8 @@ local LOOK_SECONDS = 0.2
 local LOOK_YARDS = 2
 local SYNC_SECONDS = 0.3
 -- Farther from the path than this means the player goes another way.
-local STRAY_YARDS = 45
-local RETRY_SECONDS = 4
+local STRAY_YARDS = 25
+local RETRY_SECONDS = 3
 -- Closer goals are always reached on foot. For others a flight or ship may be faster.
 local NEAR_YARDS = 1000
 -- Faster than any mount: the character stands on a ship.
@@ -167,6 +167,29 @@ local function nearestOn(points, player, first)
     return best, bestIndex, bestPlace
 end
 
+--- A place farther along a path.
+---@param points GFPathPoint[]
+---@param index number  the path goes on with this point
+---@param place GFPathPoint
+---@param yards number
+---@return number index
+---@return GFPathPoint place
+local function onward(points, index, place, yards)
+    while index <= #points do
+        local point = points[index]
+        local length = Journey.Distance(place, point) or 0
+        if length > yards then
+            local share = yards / length
+            return index, {
+                wx = place.wx + (point.wx - place.wx) * share, wy = place.wy + (point.wy - place.wy) * share,
+                instance = place.instance,
+            }
+        end
+        index, place, yards = index + 1, point, yards - length
+    end
+    return #points, points[#points]
+end
+
 --- The rest of a segment, beginning at the character.
 ---@param segment GFTravelSegment
 ---@param player GFPathPoint
@@ -181,6 +204,10 @@ local function restOf(segment, player, isRiding)
         end
     end
     rideIndex = isRiding and index or 2
+    if not isRiding then
+        -- Nobody walks straight across to the path only to turn there: the way joins it farther ahead.
+        index, place = onward(segment.points, index, place, yards)
+    end
     local points = { player, place }
     for i = index, #segment.points do
         points[#points + 1] = segment.points[i]
@@ -350,8 +377,6 @@ function Trip.Aim(player)
     if not (leg and leg.isFromPlayer) then
         return current, Journey.Distance(player, current), true
     end
-    ---@type GFPathPoint|nil
-    local aim
     -- The leg was measured a moment ago. What the character has passed since then lies behind,
     -- and an arrow that looks back at it would tremble.
     local first, place = 2, leg.points[2]
@@ -359,20 +384,14 @@ function Trip.Aim(player)
         local _, index, nearest = nearestOn(leg.points, player, 3)
         first, place = index, nearest
     end
-    local previous, yards = player, 0
-    for i = first - 1, #leg.points do
-        local point = i < first and place or leg.points[i]
-        local length = Journey.Distance(previous, point) or 0
-        if not aim and length > 0 and yards + length >= AIM_YARDS then
-            local share = (AIM_YARDS - yards) / length
-            aim = {
-                wx = previous.wx + (point.wx - previous.wx) * share,
-                wy = previous.wy + (point.wy - previous.wy) * share, instance = point.instance,
-            }
-        end
-        yards, previous = yards + length, point
+    local beside = Journey.Distance(player, place) or 0
+    -- Measured on the path itself: beside it, the arrow still shows where the way goes.
+    local _, aim = onward(leg.points, first, place, AIM_YARDS + beside)
+    local previous, yards = place, beside
+    for i = first, #leg.points do
+        yards, previous = yards + (Journey.Distance(previous, leg.points[i]) or 0), leg.points[i]
     end
-    return aim or previous, yards, false
+    return aim, yards, false
 end
 
 local isSyncPending = false

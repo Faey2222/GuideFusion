@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.32.0, alpha.**
+**Status: prototype 0.33.0, alpha.**
 
 ## Install
 
@@ -137,7 +137,8 @@ and copying to another account, not a determined attacker.
 - On minimap and world map, flights and ships follow their real course. The map in the window and
   steps after the current goal show a bow instead. After a `/reload` in the air the course is unknown.
 - The step window hides the guide windows of RestedXP and Polestar by moving them to an invisible place. Polestar's
-  search and group finder stay.
+  search and group finder stay, its flight timer, its mark on the flight map, its
+  alerts before ships and trams arrive and all its sounds go.
 - The buttons show what RestedXP offers, and like there they cannot change during combat.
 - Without RestedXP, the buttons lead to the people and enemies of the step and offer items that a quest gave you.
   Flight paths count as known once a flight map was open, and flight times are worked out from the length of the course.
@@ -152,8 +153,9 @@ and copying to another account, not a determined attacker.
 - A route of DungeonJournal is taken over as it is at the click. A second click renews it.
 - If RestedXP and Polestar both have a guide open, the one started last leads. Both keep running, so both may
   accept and turn in quests automatically if their settings say so.
-- Guides of Polestar can be followed and are a base for dynamic guides, but a single one cannot be optimized yet.
-  In a dynamic guide its optional quests are left out, as are ways that depend on where you are at the moment.
+- Guides of Polestar can be followed and are a base for dynamic guides, and those for leveling can be optimized.
+  Dynamic guides leave its optional quests out. An optimized one lists them under "Left out", where you can add them.
+  Ways that depend on where you are at the moment are left out in both.
   Groups only compare steps of RestedXP's guides and GuideFusion's own, dynamic ones included.
 - Polestar was connected by reading version 0.5.1. If a later version lacks something GuideFusion needs, its
   guides disappear from the list and a message says so.

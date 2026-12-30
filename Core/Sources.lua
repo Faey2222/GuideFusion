@@ -93,7 +93,7 @@ end
 ---@return boolean
 function Sources.CanAdapt(ref)
     local source = ref and Sources.Get(ref.sourceId)
-    return source ~= nil and not source.isFixed
+    return source ~= nil and not source.isFixed and not (ref and ref.isSide)
 end
 
 --- Whether there is another addon whose windows could get in the way.

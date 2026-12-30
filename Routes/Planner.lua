@@ -7,7 +7,7 @@ local Planner = {}
 ns.Planner = Planner
 
 ---@alias GFCut "none"|"grey"|"green"
----@alias GFDropReason "done"|"grey"|"green"|"manual"|"blocked"|"missing"
+---@alias GFDropReason "done"|"grey"|"green"|"manual"|"blocked"|"missing"|"optional"|"group"
 
 ---@class GFCondition
 ---@field isDone boolean   true: needs quests turned in, false: needs them in the log
@@ -21,6 +21,7 @@ ns.Planner = Planner
 ---@field completes number[]
 ---@field turnins number[]
 ---@field conditions GFCondition[]
+---@field extras table<number, "optional"|"group">|nil  quests the guide leaves to the player
 ---@field hasDuty boolean           does something besides quests: training, flight path ...
 ---@field isTravel boolean          flight, hearthstone ...
 ---@field grindTo number|nil        level to grind to
@@ -55,6 +56,7 @@ ns.Planner = Planner
 ---@field dungeons table<string, boolean>
 ---@field keep table<number, boolean>
 ---@field drop table<number, boolean>
+---@field groupQuests boolean|nil  also those the guide marks as too hard alone
 
 ---@class GFFacts
 ---@field level number                             of the character
@@ -147,6 +149,21 @@ local function judgeQuests(steps, options, facts)
         end)
     end
 
+    ---@type table<number, "optional"|"group">
+    local extras = {}
+    for _, step in ipairs(steps) do
+        for id, reason in pairs(step.extras or {}) do
+            extras[id] = not (reason == "group" and options.groupQuests) and reason or nil
+        end
+    end
+    for _, step in ipairs(steps) do
+        for _, id in ipairs(step.accepts) do
+            if extras[id] == "optional" and not (step.extras and step.extras[id]) then
+                extras[id] = nil -- another part of the guide insists on it
+            end
+        end
+    end
+
     ---@type table<number, GFDropReason>
     local out = {}
     for _, id in ipairs(order) do
@@ -175,6 +192,29 @@ local function judgeQuests(steps, options, facts)
         return groups
     end
 
+    -- Whoever wants one of these quests wants those it needs as well.
+    ---@param id number
+    local function want(id)
+        extras[id] = nil
+        for _, group in ipairs(needs(id)) do
+            ---@type number|nil
+            local candidate
+            local isMet = false
+            for _, needed in ipairs(group) do
+                isMet = isMet or facts.IsDone(needed) or isOffered[needed] and not extras[needed]
+                candidate = candidate or extras[needed] and needed or nil
+            end
+            if not isMet and candidate then
+                want(candidate)
+            end
+        end
+    end
+    for _, id in ipairs(order) do
+        if options.keep[id] or facts.IsOnQuest(id) then
+            want(id)
+        end
+    end
+
     -- Quests the character cannot get on this route: nobody offers them any more or a
     -- prerequisite is out of reach. That takes everything along that needs them.
     ---@type table<number, GFDropReason>
@@ -182,6 +222,8 @@ local function judgeQuests(steps, options, facts)
     for _, id in ipairs(order) do
         if out[id] == "manual" then
             impossible[id] = "manual"
+        elseif extras[id] and out[id] ~= "done" then
+            out[id], impossible[id] = extras[id], extras[id]
         elseif not isOffered[id] and not options.keep[id] and not facts.IsOnQuest(id) and out[id] ~= "done" then
             impossible[id] = "missing"
         end
@@ -197,7 +239,7 @@ local function judgeQuests(steps, options, facts)
                     or (estimate[needed] and not impossible[needed]) then
                     reason = nil
                     break
-                elseif impossible[needed] == "manual" or impossible[needed] == "blocked" then
+                elseif impossible[needed] == "manual" or impossible[needed] == "blocked" or extras[needed] then
                     reason = "blocked"
                 end
             end

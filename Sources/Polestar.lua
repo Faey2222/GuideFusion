@@ -5,7 +5,7 @@ local _, ns = ...
 -- guides are only read: a dynamic guide takes the steps it needs, see PolestarRoutes.lua. Its functions may change with every version, so each call
 -- is guarded and a version that lacks one of them counts as not installed.
 ---@class GFPolestarSource: GFSource
-local Polestar = { id = "polestar", title = "Polestar", isForeign = true, isFixed = true }
+local Polestar = { id = "polestar", title = "Polestar", isForeign = true }
 
 local REQUIRED = {
     [""] = { "On" },
@@ -24,6 +24,7 @@ local KINDS = {
 }
 ---@type table<string, GFTravelMode>
 local MODES = { fly = "fly", hearth = "hearth" }
+local HEARTHSTONE = 6948
 ---@type table<string, string>  Media names for lines that are no quest work
 local ICONS = { talk = "talk", ["goto"] = "waypoint", enter = "waypoint", getfp = "flight", buy = "bag", vendor = "bag" }
 ---@type table<GFNodeKind, number>
@@ -747,7 +748,7 @@ function Polestar.GetButtons()
     for _, goal in ipairs(view and each(view.goals) or {}) do
         if goal.status == "active" or goal.status == "pending" then
             local raw = each(guide.steps[index].goals)[goal.index] or {}
-            local id = goal.t == "use" and goal.item or goal.useItem and raw.startItem
+            local id = goal.t == "use" and goal.item or goal.t == "hearth" and HEARTHSTONE or goal.useItem and raw.startItem
             if type(id) == "number" and not seen[id] and C_Item.GetItemSpell(id) and (C_Item.GetItemCount(id) or 0) > 0 then
                 seen[id] = true
                 items[#items + 1] = ns.Engine.ItemButton(id)
@@ -773,7 +774,12 @@ local ROUTE_PINS = {
     "nav.upcoming",
 }
 -- Offers that sit on the guide window but are frames of their own, and the bar at the world map's foot.
-local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo" }
+local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer" }
+-- Its buttons for the step. The other two, for rares and for full bags, have nothing to do with guides.
+local STEP_BUTTONS = {
+    "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarStepButton",
+    "PolestarTargetAnchor",
+}
 local hidesPins = false
 ---@type table<string, table>
 local faded = {}
@@ -877,6 +883,54 @@ local function watchQuestButton()
 end
 watchQuestButton()
 
+-- Its mark on the flight map shows where its own route flies, which need not be the way of GuideFusion.
+local hidesFlightMark = true
+
+local function guardFlightMark()
+    local addon = getAddon()
+    local quality = addon and addon.QoL
+    local isOn = type(quality) == "table" and quality.On
+    if type(isOn) ~= "function" then
+        return
+    end
+    quality.On = function(key, ...)
+        if key == "flightHighlight" and hidesFlightMark then
+            return false
+        end
+        return isOn(key, ...)
+    end
+end
+guardFlightMark()
+
+-- Its sounds belong to windows and an arrow nobody sees, its alerts to its own route: the banner for ships and the
+-- tram, which also makes the task bar blink, and its notices in the same place. All go through these functions.
+local isSilent = true
+
+---@param owner any
+---@param names string[]
+local function silence(owner, names)
+    for _, name in ipairs(names) do
+        local call = type(owner) == "table" and owner[name]
+        if type(call) == "function" then
+            owner[name] = function(...)
+                if isSilent then
+                    return false
+                end
+                return call(...)
+            end
+        end
+    end
+end
+
+local function guardAlerts()
+    local addon = getAddon()
+    if addon then
+        silence(addon, { "PlaySound", "PlaySoundFile" })
+        silence(type(addon.Nav) == "table" and addon.Nav.alerts, { "Check", "ShowNotice" })
+    end
+end
+guardAlerts()
+
 --- Only what doubles GuideFusion goes away: search, group finder and everything else stay.
 function Polestar.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible, areWorldPinsVisible, areMinimapPinsVisible)
     if not getAddon() then
@@ -888,11 +942,12 @@ function Polestar.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
         Stow(rawget(_G, name), isWindowVisible)
     end
     Stow(questButton, isWindowVisible)
-    hidesQuestNotes = not isWindowVisible
+    hidesQuestNotes, hidesFlightMark, isSilent = not isWindowVisible, not isWindowVisible, not isWindowVisible
     allowWalks(isArrowVisible or areWorldPinsVisible or areMinimapPinsVisible)
     Stow(rawget(_G, "PolestarNavArrow"), isArrowVisible)
-    Stow(rawget(_G, "PolestarStepButton"), areButtonsVisible)
-    Stow(rawget(_G, "PolestarTargetAnchor"), areButtonsVisible)
+    for _, name in ipairs(STEP_BUTTONS) do
+        Stow(rawget(_G, name), areButtonsVisible)
+    end
     for i = 1, MAX_TARGETS do
         Stow(rawget(_G, "PolestarTargetRow" .. i), areButtonsVisible)
     end

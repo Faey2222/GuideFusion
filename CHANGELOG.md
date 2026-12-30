@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.33.0-alpha
+
+- Leveling guides of Polestar can be optimized like those of RestedXP, also without RestedXP installed: with everything
+  that follows them, from the current step on.
+- Quests that Polestar only suggests and group quests are left out at first. They are listed under "Left out" and come
+  back with a click, together with the quests they need. A switch adds all group quests at once.
+- Setting the hearthstone and visits to the class trainer are steps of their own in optimized guides.
+- Polestar's flight timer and its mark on the flight map are hidden, GuideFusion shows its own flight time.
+- Polestar's buttons for hearthstone, items, target and travel are hidden like its other step buttons. The buttons of
+  GuideFusion now offer the hearthstone when a step of Polestar needs it.
+- Polestar's banner before a ship, zeppelin or the tram arrives is hidden, together with its other notices in that
+  place and the blinking of the task bar.
+- Polestar's sounds are off as long as GuideFusion runs, warnings about breath, rares and quest timers included.
+- Fixed: beside the way, arrow and line pointed straight across to it. They now lead on along it, and a new way is
+  planned earlier.
+- Fixed: steps of Polestar in dynamic guides could wait for a quest the character never got.
+- Fixed: items to collect could be mistaken for quests.
+- Fixed: a guide started again now always leads, even if another addon had taken over in between.
+
 ## 0.32.0-alpha
 
 - Guides of Polestar: they stand in the list with those of RestedXP, open as tabs and are followed in the same

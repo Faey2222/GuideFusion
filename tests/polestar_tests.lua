@@ -42,10 +42,10 @@ end
 assert(#leveling > 20 and nodes > 4000)
 print("   " .. #refs .. " guides, " .. nodes .. " places")
 
--- the lists of the window know them, but a single one cannot be adapted
+-- the lists of the window know them, and those for leveling can be adapted
 assert(GF.DungeonIndex.Groups(refs)[1].name == "Polestar: " .. GF.L.POLESTAR_Leveling)
-assert(not Src.CanAdapt(refs[1]) and GF.Routes.IsForeign(refs[1]) and GF.Routes.OriginName(refs[1]) == "Polestar")
-for _, ref in ipairs(Src.GetAdaptable()) do assert(ref.sourceId == "restedxp") end
+assert(GF.Routes.IsForeign(refs[1]) and GF.Routes.OriginName(refs[1]) == "Polestar")
+for _, ref in ipairs(refs) do assert(Src.CanAdapt(ref) == not ref.isSide) end
 do -- all of them that lead through levels are a base for dynamic guides
     local count = 0
     for _, ref in ipairs(Src.GetBases()) do assert(not ref.isSide) count = count + (ref.sourceId == "polestar" and 1 or 0) end
@@ -76,8 +76,12 @@ do
         end
     end
     W:Open(leveling[2]) RunTimers()
-    assert(W.journey and #W.journey.nodes > 20 and not W.adaptButton:IsShown())
-    local before = W.panel.route W:AdaptGuide() assert(W.panel.route == before and not W.isCreating)
+    assert(W.journey and #W.journey.nodes > 20 and W.adaptButton:IsShown())
+    -- planning ways is spread over many frames in the game, here they would all come at once
+    local find = GF.Router.Find GF.Router.Find = function() return function() end end
+    W:AdaptGuide() RunTimers() assert(W.panel.route and #W.panel.route.entries > 20 and not W.isCreating)
+    for _, tab in ipairs({ "omitted", "change" }) do W.panel.tab = tab W.panel.onRefresh() RunTimers() assert(#W.list.rows > 3) end
+    W.panel.onLeave() RunTimers() assert(not W.panel.route) GF.Router.Find = find
     assert(GF.Ideal.Dungeons(PLAYER.level, PLAYER.level + 5))
     W:Toggle()
 end
@@ -151,8 +155,18 @@ local list = GF.Tabs.List() assert(list[#list].id == guide.id)
 for _, button in ipairs(P.GetButtons()) do assert(button.name ~= "" and button.attributes.type) end
 GF.ActionBar.Read()
 
+-- a step with the hearthstone has it as a button
+do
+    local view, spell, count = E.GetStepView, C_Item.GetItemSpell, C_Item.GetItemCount
+    E.GetStepView = function() return { goals = { { t = "hearth", status = "active", index = 1 } } } end
+    C_Item.GetItemSpell = function() return "Hearthstone" end C_Item.GetItemCount = function() return 1 end
+    local now = GetTime GetTime = function() return now() + 100 end -- what was read before is old by then
+    local buttons = P.GetButtons() GetTime = function() return now() + 200 end assert(#buttons == 1 and buttons[1].attributes.type == "item", #buttons)
+    E.GetStepView, C_Item.GetItemSpell, C_Item.GetItemCount = view, spell, count P.GetButtons() GetTime = now
+end
+
 -- only the windows that double GuideFusion go away, and nothing is stored for it
-for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo" }) do
+for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer", "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarRareButton" }) do
     _G[name] = CreateFrame("Frame", nil, UIParent)
 end
 local pins, lines = {}, CreateFrame("Frame", nil, UIParent)
@@ -161,7 +175,8 @@ Polestar.RouteLines = { GetWorldFrame = function() return lines end }
 SW.TidyUp()
 local function isAway(name) return _G[name]:GetParent() ~= UIParent end
 assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and isAway("PolestarStepButton") and isAway("PolestarTargetRow1"))
-assert(isAway("PolestarClassToast") and isAway("PolestarMapInfo"))
+for _, name in ipairs({ "Hearth", "Item", "Target", "Travel" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
+assert(isAway("PolestarClassToast") and isAway("PolestarMapInfo") and isAway("PolestarFlightTimer") and isAway("PolestarArcadeOffer"))
 assert(not isAway("PolestarQuestRoom") and not Polestar.Hidden() and pins["nav.goals"] == false and lines:GetAlpha() == 0)
 -- its window and its arrow stay away, buttons and numbers can come back
 S.Set("otherButtons", true) S.Set("otherPins", true) SW.TidyUp()
@@ -229,6 +244,26 @@ do
     assert(button and button:GetParent() ~= header, "Polestar's button is still in the quest details")
     P.SetVisible(true, false, false, false, false) assert(button:GetParent() == header)
     P.SetVisible(false, false, false, false, false) assert(button:GetParent() ~= header)
+    -- its mark on the flight map, asked for with the real function of Polestar
+    assert(type(star.QoL) == "table" and type(star.QoL.On) == "function", "Polestar marks flights in another way")
+    assert(star.QoL.On("flightHighlight") == false and type(star.QoL.On("flightAutoOpen")) == "boolean")
+    local kept = star.Get star.Get = function() return true end
+    assert(star.QoL.On("flightHighlight") == false)
+    P.SetVisible(true, false, false, false, false) assert(star.QoL.On("flightHighlight") == true) star.Get = kept
+    -- its sounds, with the real functions as well
+    local played, sound, file = 0, PlaySound, PlaySoundFile
+    PlaySound = function() played = played + 1 return true end PlaySoundFile = PlaySound
+    star.PlaySound(1) star.PlaySoundFile("a") assert(played == 2, "Polestar plays sounds in another way")
+    P.SetVisible(false, false, false, false, false)
+    assert(star.PlaySound(1) == false and star.PlaySoundFile("a") == false and played == 2) PlaySound, PlaySoundFile = sound, file
+    -- its banner before a ship or the tram arrives, with the real check
+    local shown, ns, nav = 0, star.GuideShown, star.Nav
+    local notice, banner = nav.alerts.ShowNotice, nav.alerts.ShowBanner
+    assert(type(nav.alerts.Check) == "function" and type(notice) == "function" and type(banner) == "function")
+    star.GuideShown = function() shown = shown + 1 return false end star.Get = function() return true end
+    nav.tick:Refresh() assert(shown == 0 and nav.alerts.Check() == false and notice("a", "b", 1) == false, "Polestar still announces the tram")
+    P.SetVisible(true, false, false, false, false) nav.tick:Refresh() assert(shown == 1, "Polestar checks arrivals in another way")
+    P.SetVisible(false, false, false, false, false) star.GuideShown, star.Get = ns, kept
     -- wanted again: loaded once and handed over
     star.Nav = star.Nav or {} local before = star.Nav.Path star.Nav.Path = nil
     Polestar_NavEngine = { Find = function() end, Cancel = function() end }
@@ -326,8 +361,9 @@ do
 end
 -- dynamic guides build on its steps: complete, without dead ends, and the same for the others in a group
 do
+    GF.Router.Find = function() return function() end end
     local I, R, A, G = GF.Ideal, GF.Routes, GF.RouteAdapter, GF.Recipe
-    local done, log, goals, place, area = {}, {}, {}, nil, nil
+    local done, log, goals, place, level = {}, {}, {}, nil, PLAYER.level
     if hasRXP then
         RXPNS.IsQuestTurnedIn, RXPNS.IsOnQuest, RXPNS.IsQuestComplete = function(id) return done[id] end, function(id) return log[id] end, function() return false end
     end
@@ -363,32 +399,62 @@ do
         C_Map.GetBestMapForUnit = function() return nil end
         local function fire(event, ...) E.OnEvent(event, ...) RunTimers() end
         assert(R.Start(route)) RunTimers()
-        local steps = 0
-        while true do
-            local guide, at = E.currentGuide, E.GetGuideProgress()
-            local step, before = guide.steps[at], guide.key .. at
-            if step.completed and not guide.next and at == #guide.steps then break end
-            for _, element in ipairs(step.elements) do
-                if E.currentGuide.key .. E.GetGuideProgress() ~= before then break end
-                local id, tag = element.questId, element.tag
-                if element.textOnly or element.completed or not tag then
-                elseif tag == "accept" then log[id] = true fire("QUEST_ACCEPTED", id)
-                elseif tag == "turnin" then
-                    assert(log[id], ("turns in %d, which nobody gave: %s step %d"):format(id, guide.name, at))
-                    log[id] = nil fire("QUEST_TURNED_IN", id) done[id] = true
-                elseif tag == "complete" then
-                    assert(log[id] or done[id], ("works on %d, which nobody gave: %s step %d"):format(id, guide.name, at))
-                    goals[id .. ":" .. element.obj] = true fire("QUEST_LOG_UPDATE")
-                elseif tag == "collect" then items[element.id] = element.qty fire("BAG_UPDATE_DELAYED")
-                elseif tag == "xp" then PLAYER.level = math.max(PLAYER.level, element.level) fire("PLAYER_LEVEL_UP")
-                elseif tag == "goto" then place = { wx = element.wx, wy = element.wy, instance = element.instance } fire("ZONE_CHANGED")
-                elseif tag == "fp" then fire("TAXIMAP_OPENED")
-                else error("cannot do " .. tag) end
+        local trainers = 0
+        local function play()
+            local steps = 0
+            while true do
+                local guide, at = E.currentGuide, E.GetGuideProgress()
+                local step, before = guide.steps[at], guide.key .. at
+                if step.completed and not guide.next and at == #guide.steps then break end
+                for _, element in ipairs(step.elements) do
+                    if E.currentGuide.key .. E.GetGuideProgress() ~= before then break end
+                    local id, tag = element.questId, element.tag
+                    if element.textOnly or element.completed or not tag then
+                    elseif tag == "accept" then log[id] = true fire("QUEST_ACCEPTED", id)
+                    elseif tag == "turnin" then
+                        assert(log[id], ("turns in %d, which nobody gave: %s step %d"):format(id, guide.name, at))
+                        log[id] = nil fire("QUEST_TURNED_IN", id) done[id] = true
+                    elseif tag == "complete" then
+                        assert(log[id] or done[id], ("works on %d, which nobody gave: %s step %d"):format(id, guide.name, at))
+                        goals[id .. ":" .. element.obj] = true fire("QUEST_LOG_UPDATE")
+                    elseif tag == "collect" then items[element.id] = element.qty fire("BAG_UPDATE_DELAYED")
+                    elseif tag == "xp" then PLAYER.level = math.max(PLAYER.level, element.level) fire("PLAYER_LEVEL_UP")
+                    elseif tag == "goto" then place = { wx = element.wx, wy = element.wy, instance = element.instance } fire("ZONE_CHANGED")
+                    elseif tag == "fp" then fire("TAXIMAP_OPENED")
+                    elseif tag == "home" then fire("HEARTHSTONE_BOUND")
+                    elseif tag == "trainer" then trainers = trainers + 1 fire("TRAINER_CLOSED")
+                    else error("cannot do " .. tag) end
+                end
+                assert(step.completed or E.currentGuide.key .. E.GetGuideProgress() ~= before, ("stuck at %s step %d"):format(guide.name, at))
+                steps = steps + 1 assert(steps < 4000, "never ends")
             end
-            assert(step.completed or E.currentGuide.key .. E.GetGuideProgress() ~= before, ("stuck at %s step %d"):format(guide.name, at))
-            steps = steps + 1 assert(steps < 4000, "never ends")
+            print("   played " .. steps .. " steps to the end")
+            return steps
         end
-        print("   played " .. steps .. " steps to the end")
+        play()
+        A.Stop() RunTimers()
+
+        -- a finished guide optimized: the same quests, less those the settings leave out
+        done, log, goals, place = {}, {}, {}, nil
+        PLAYER.level = level
+        local first for _, ref in ipairs(leveling) do local low, high = A.Levels(ref) if low <= level and high > level then first = first or ref end end
+        local own local before = 0 for _ in pairs(R.list) do before = before + 1 end
+        R.Create(first, function() end, function(r, err) own = assert(r, err) end) RunTimers()
+        local optional, group, inside = nil, nil, R.QuestsIn(own)
+        for _, item in ipairs(own.dropped) do
+            if item.reason == "optional" then optional = optional or item.id elseif item.reason == "group" then group = group or item.id end
+            assert(not inside[item.id], item.id)
+        end
+        assert(#own.chapterNames > 3 and optional and group and R.HasGroupQuests(own), "nothing left to the player")
+        R.AddQuest(own, optional) assert(R.QuestsIn(own)[optional], "optional quest stays out")
+        R.RemoveQuest(own, optional) assert(not R.QuestsIn(own)[optional] and not own.options.drop[optional])
+        own.options.groupQuests = true R.Replan(own) assert(R.QuestsIn(own)[group], "group quests stay out")
+        own.options.groupQuests = nil R.Replan(own) assert(not R.QuestsIn(own)[group])
+        local copy = R.Copy(own) R.Replan(copy) assert(#copy.entries == #own.entries)
+        print(("   optimized: %s, %d chapters, %d steps, %d left out"):format(own.name, #own.chapterNames, #own.entries, #own.omitted))
+        for _, name in ipairs({ "none", "green" }) do local n = #own.entries own.options.cut = name R.Replan(own) assert(name == "none" and #own.entries >= n or #own.entries <= n) end
+        own.options.cut = "grey" R.Replan(own)
+        assert(R.Start(own)) RunTimers() assert(Src.GetActive().sourceId == "restedxp") trainers = 0 play() assert(trainers > 0)
         A.Stop() RunTimers()
     end
 end
