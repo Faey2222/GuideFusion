@@ -523,6 +523,11 @@ do
     ReloadUI = function() reloads = reloads + 1 end
     assert(U.StateOf(U.ADDONS[1]) == "on" and U.StateOf(U.ADDONS[3]) == "off" and U.StateOf(U.ADDONS[4]) == "missing")
     states.Polestar_Guides = nil assert(U.StateOf(U.ADDONS[3]) == "missing") states.Polestar_Guides = "DISABLED"
+    -- switched on in the middle of the game it cannot be loaded yet, which is no fault
+    for _, reason in ipairs({ "NOT_DEMAND_LOADED", "DEP_DEMAND_LOADED", "DEP_LOADABLE" }) do
+        states.Polestar_Guides = reason assert(U.StateOf(U.ADDONS[3]) == "off", reason)
+    end
+    states.Polestar_Guides = "DEP_INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[3]) == "blocked") states.Polestar_Guides = "DISABLED"
     states.QuestieDB = "INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[1]) == "blocked") states.QuestieDB = "on"
 
     -- once for everyone, also after an update from 0.35.0
@@ -545,6 +550,12 @@ do
     U.Open() assert(U.frame:IsShown() and U.page == 1)
     U.Enable(U.ADDONS[3]) assert(enabled.Polestar and enabled.Polestar_Guides and not enabled.Polestar_Guides_Horde and U.needsReload)
     U.ShowPage(#U.PAGES) assert(U.frame.next.label:GetText() == GF.L.SETUP_RELOAD)
+    -- only a secure button may reload, and only there
+    assert(U.reload:IsShown() and U.reload:GetAttribute("type") == "macro" and U.reload:GetAttribute("macrotext") == "/reload")
+    GuideFusionDB.setup = nil U.reload.scripts.PreClick(U.reload) assert(not U.IsWanted())
+    U.ShowPage(1) assert(not U.reload:IsShown())
+    U.frame:Hide() MOCK_COMBAT = true U.Open() assert(not U.frame:IsShown() and U.isAside) MOCK_COMBAT = false
+    onEvent(U.frame, "PLAYER_REGEN_ENABLED") assert(U.frame:IsShown() and U.page == 1)
     -- The guides are read meanwhile, in steps; closing stops it.
     U.frame:Hide() RunTimers()
     local index, status = GuideFusionDB.dungeons, U.frame.status
@@ -560,7 +571,7 @@ do
     GF.Sources.GetGuides, GuideFusionDB.dungeons = getGuides, index
 
     U.frame.close:Click() assert(reloads == 0 and not U.frame:IsShown())
-    U.Open() U.Finish(true) assert(reloads == 1)
+    U.Open() U.Finish(true) assert(reloads == 0, "blocked by the game")
     U.needsReload, U.enabled = false, nil
     A.IsAddOnLoaded, A.GetAddOnInfo, A.EnableAddOn, ReloadUI = loaded, info, enable, reload
 end

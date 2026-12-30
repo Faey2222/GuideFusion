@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.35.2
+
+- The setup says "After reload" for an addon it has just switched on, no longer "Does not load".
+- "Reload" at the end of the setup works. The game had blocked it with an error message.
+
 ## 0.35.1
 
 - The setup opens once for everyone, also for those who have used GuideFusion before. It shows your present choices and

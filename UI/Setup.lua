@@ -54,6 +54,14 @@ local STATE_COLORS = {
     on = Theme.colors.done, off = Theme.kinds.accept, missing = Theme.colors.muted, blocked = Theme.kinds.accept,
 }
 
+-- Reasons that a reload does not change, also with "DEP_" in front for what the addon needs. Everything else only says
+-- that the addon is off, or on but cannot be loaded in the middle of the game.
+---@type table<string, boolean>
+local BLOCKED = {
+    INTERFACE_VERSION = true, INCOMPATIBLE = true, INSECURE = true, BANNED = true, CORRUPT = true,
+    EXCLUDED_FROM_BUILD = true, NO_ACTIVE_INTERFACE = true, NOT_AVAILABLE = true, DEP_MISSING = true,
+}
+
 ---@param folder string
 ---@return GFAddonState
 local function folderState(folder)
@@ -63,10 +71,10 @@ local function folderState(folder)
     local name, _, _, _, reason = C_AddOns.GetAddOnInfo(folder)
     if not name or reason == "MISSING" then
         return "missing"
-    elseif reason == "DISABLED" or reason == "DEP_DISABLED" then
-        return "off"
+    elseif reason == "DEMAND_LOADED" then
+        return "on"
     end
-    return (not reason or reason == "DEMAND_LOADED") and "on" or "blocked"
+    return reason and (BLOCKED[reason] or BLOCKED[(reason:gsub("^DEP_", ""))]) and "blocked" or "off"
 end
 
 --- The worst of its folders counts.
@@ -452,6 +460,7 @@ function Setup.Create()
             frame:Hide()
         elseif Setup.isAside then
             Setup.isAside = false
+            Setup.ShowPage(Setup.page)
             frame:Show()
         end
     end)
@@ -503,6 +512,23 @@ function Setup.Create()
     end)
 end
 
+--- The game lets no addon reload the interface, only a button of its own does. It lies unseen on "Reload", and is
+--- made when it is needed: with it, the setup can neither be shown nor hidden in a fight.
+---@return Button|table
+local function newReload()
+    local button = CreateFrame("Button", nil, Setup.frame, "SecureActionButtonTemplate")
+    button:SetAllPoints(Setup.frame.next)
+    button:SetFrameLevel(Setup.frame.next:GetFrameLevel() + 5)
+    button:RegisterForClicks("AnyUp", "AnyDown")
+    button:SetAttribute("type", "macro")
+    button:SetAttribute("macrotext", "/reload")
+    for _, name in ipairs({ "OnEnter", "OnLeave" }) do
+        button:SetScript(name, function() Setup.frame.next:GetScript(name)() end)
+    end
+    button:SetScript("PreClick", Setup.MarkSeen)
+    return button
+end
+
 function Setup.Refresh()
     local refresh = Setup.refreshers[Setup.page]
     if refresh then
@@ -510,6 +536,13 @@ function Setup.Refresh()
     end
     local isLast = Setup.page == #PAGES
     Setup.frame.next.SetLabel(not isLast and L.SETUP_NEXT or Setup.needsReload and L.SETUP_RELOAD or L.SETUP_DONE)
+    local reloads = isLast and Setup.needsReload
+    if reloads and not Setup.reload then
+        Setup.reload = newReload()
+    end
+    if Setup.reload then
+        Setup.reload:SetShown(reloads)
+    end
 end
 
 ---@param index number
@@ -575,25 +608,29 @@ function Setup.Open()
     if window and window:IsShown() then
         window:Hide()
     end
-    Setup.ShowPage(1)
-    Settings.PlaySound("open")
-    Setup.isAside = InCombatLockdown()
-    Setup.frame:SetShown(not Setup.isAside)
+    Setup.page, Setup.isAside = 1, InCombatLockdown()
+    if not Setup.isAside then
+        Setup.ShowPage(1)
+        Settings.PlaySound("open")
+        Setup.frame:Show()
+    end
 end
 
 -- Stored once the setup was finished or closed. 0.35.0 stored "done" also for those who never saw it.
 ---@type string
 local SEEN = "seen"
 
+function Setup.MarkSeen()
+    GuideFusionDB.setup = SEEN
+end
+
 --- Closes the setup, which then does not come by itself any more.
 --- An addon switched on before that loads with the next start of the interface.
 ---@param isDone boolean  to its end, otherwise skipped or closed
 function Setup.Finish(isDone)
-    GuideFusionDB.setup = SEEN
+    Setup.MarkSeen()
     Setup.frame:Hide()
-    if isDone and Setup.needsReload then
-        ReloadUI()
-    elseif isDone then
+    if isDone then
         ns.MainWindow:OpenStart()
     else
         Settings.PlaySound("close")
