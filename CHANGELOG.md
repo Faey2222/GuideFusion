@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.34.1
+
+- First version that is not marked as an alpha, so that it can be found and installed like any other addon. The addon is
+  still young and works the same as 0.34.1-alpha.
+
 ## 0.34.1-alpha
 
 - The mark on the flight map is a filled badge with a bright rim now and stands out clearly.
