@@ -13,6 +13,11 @@ ns.RouteAdapter = Adapter
 ---@field ReadChapter fun(ref: GFGuideRef, chapter: number, firstUid: number, isForAll: boolean|nil, isSplit: boolean|nil): GFRouteChapter|nil, string|nil
 ---@field CurrentStep fun(ref: GFGuideRef, chapter: GFRouteChapter): number|nil
 ---@field Identify fun(ref: GFGuideRef): string  the same for everyone with the same guide
+---@field Place fun(print: string): GFPlaceInGuide|nil  where the player is in the running guide
+---@field FindPlace fun(place: GFPlaceInGuide): GFFoundPlace|nil  the place of someone else in the same guide
+---@field GoTo fun(number: number): boolean
+---@field CurrentTasks fun(): GFSyncTask[]
+---@field Content fun(): table|nil, number, fun(add: fun(id: any))  another table if it changed, number of steps, all quests
 ---@type table<string, GFStepReader>  by source
 Adapter.readers = {}
 

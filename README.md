@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.33.1, alpha.**
+**Status: prototype 0.34.0, alpha.**
 
 ## Install
 
@@ -92,6 +92,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 | `Core/Travel.lua`, `Data/Transports.lua` | Fastest way to far places, courses of ships and zeppelins |
 | `UI/StepList.lua`, `UI/ActionBar.lua` | All steps of the guide, buttons for items and targets |
 | `UI/Arrow.lua`, `UI/StepWindow.lua` | What stays on the screen while questing |
+| `UI/FlightMark.lua` | Marks on the flight map where the way goes on |
 | `UI/Floating.lua` | Position and size of these two |
 | `UI/SettingsPage.lua` | Settings with live preview, built from `Core/Settings.lua` |
 | `UI/TargetMenu.lua`, `Routes/Services.lua` | Own destinations, nearest services |
@@ -138,8 +139,8 @@ and copying to another account, not a determined attacker.
   steps after the current goal show a bow instead. After a `/reload` in the air the course is unknown.
 - The step window hides the guide windows of RestedXP and Polestar by moving them to an invisible place. Polestar's
   search and group finder stay, its flight timer, its mark on the flight map, its
-  alerts before ships and trams arrive, all its sounds and
-  what it says about its guide in the chat go. RestedXP's lines about its target macro, its sound for units it found and
+  alerts before ships and trams arrive, all its sounds, what it says in the chat by itself and what it writes to the
+  group about your quests go. Its answers to commands and what it deleted from your bags are still told. RestedXP's lines about its target macro, its sound for units it found and
   its messages to the party about steps are off as well; its own settings are put back when you log out.
 - The buttons show what RestedXP offers, and like there they cannot change during combat.
 - Without RestedXP, the buttons lead to the people and enemies of the step and offer items that a quest gave you.
@@ -158,7 +159,8 @@ and copying to another account, not a determined attacker.
 - Guides of Polestar can be followed and are a base for dynamic guides, and those for leveling can be optimized.
   Dynamic guides leave its optional quests out. An optimized one lists them under "Left out", where you can add them.
   Ways that depend on where you are at the moment are left out in both.
-  Groups only compare steps of RestedXP's guides and GuideFusion's own, dynamic ones included.
+  In a group, a guide of Polestar is only recognised if everyone has the same version of Polestar. Routes from
+  DungeonJournal are made for each character, so steps are matched by their quests.
 - Polestar was connected by reading version 0.5.1. If a later version lacks something GuideFusion needs, its
   guides disappear from the list and a message says so.
 - Without QuestieDB, quest levels are estimated from the levels in the guide's name.

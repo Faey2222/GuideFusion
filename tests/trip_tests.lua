@@ -658,6 +658,38 @@ look(crossroads.wx + 150, crossroads.wy + 80, 1)
 T.SetTarget(GF.Geo.NewTarget(1413, 0.45, 0.62, "far")) RunTimers()
 assert(#T.legs == 3 and T.legs[2].mode == "fly" and #T.stops == 2 and T.stops[1].isCurrent and T.Waypoint().title:find("Camp Taurajo"))
 A.Update(true) assert(A.frame.arrow:IsShown() and A.frame.goal.text:find("Camp Taurajo"))
+-- the step window says so as well, and the flight map marks the place
+do
+    local function rowOf(text) for _, row in ipairs(SW.rows) do if row:IsShown() and row.text.text == text then return row end end end
+    local title = GF.L.TAKE_FLIGHT:format("Camp Taurajo")
+    assert(T.NextRide().flight == 77 and T.NextRide().from == "Crossroads")
+    for _, view in ipairs({ "full", "compact", "ultra" }) do
+        S.Set("trackerView", view) SW.Read() assert(rowOf(title), "no flight in view " .. view)
+        assert((rowOf(GF.L.FLIGHT_FROM:format("Crossroads")) ~= nil) == (view ~= "ultra"))
+    end
+    S.Set("trackerView", "full")
+    local nodes = { { nodeID = 25, slotIndex = 1, state = 0, name = "Crossroads, The Barrens" }, { nodeID = 77, slotIndex = 3, state = 1, name = "Camp Taurajo, The Barrens" } }
+    local oldMap, oldState, oldTicker, tick = C_TaxiMap, Enum.FlightPathState, C_Timer.NewTicker, nil
+    C_TaxiMap, Enum.FlightPathState = { GetAllTaxiNodes = function() return nodes end }, { Current = 0, Reachable = 1, Unreachable = 2 }
+    C_Timer.NewTicker = function(_, run) tick = run return { Cancel = function() tick = nil end } end
+    TakeTaxiNode = function() end GF.Flights.Create() GF.FlightMark.Create() TakeTaxiNode = nil
+    local function fire(event) for _, f in ipairs(ALL_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, event) end end end
+    TaxiFrame = CreateFrame("Frame") local wrong, right = CreateFrame("Button", "TaxiButton1", TaxiFrame), CreateFrame("Button", "TaxiButton3", TaxiFrame)
+    fire("TAXIMAP_OPENED") RunTimers() assert(tick) tick()
+    local mark = GF.FlightMark.frame
+    assert(mark and mark:IsShown() and mark:GetParent() == right and mark.label.text == "Camp Taurajo" and mark.mouse == false, "not marked")
+    -- the newer flight map has pins instead of numbered buttons
+    TaxiFrame:Hide() local pin = CreateFrame("Button") pin.taxiNodeData = { slotIndex = 3 }
+    FlightMapFrame = CreateFrame("Frame") FlightMapFrame.EnumeratePinsByTemplate = function() return pairs({ [pin] = true }) end
+    tick() assert(mark:IsShown() and mark:GetParent() == pin)
+    -- nothing to mark: the point is out of reach, or the way needs no flight
+    nodes[2].state = 2 fire("TAXIMAP_OPENED") tick() assert(not mark:IsShown())
+    nodes[2].state = 1 fire("TAXIMAP_OPENED") tick() assert(mark:IsShown())
+    fire("TAXIMAP_CLOSED") assert(not mark:IsShown() and not tick)
+    C_TaxiMap, Enum.FlightPathState, C_Timer.NewTicker, TaxiFrame, FlightMapFrame, TaxiButton1, TaxiButton3 = oldMap, oldState, oldTicker, nil, nil, nil, nil
+    MOCK_TAXI = true SW.Read() assert(not rowOf(title), "still told in the air") MOCK_TAXI = false
+    RunTimers()
+end
 O.DrawMinimap() O.DrawWorldMap()
 MOCK_TAXI = true look((crossroads.wx + taurajo.wx) / 2, (crossroads.wy + taurajo.wy) / 2, 1)
 assert(T.Riding() and #T.legs == 2 and #T.stops == 1 and T.Waypoint() == T.target)

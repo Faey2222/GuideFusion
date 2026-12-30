@@ -299,10 +299,17 @@ def test_polestar(rxp: Path, title: str, player: str, faction: str, guides: list
     load_questiedb(lua, rxp.parent / "QuestieDB")
     load_polestar(lua, rxp.parent / "Polestar", faction)
     load_file(lua, rxp.parent / "Polestar/QoL/QoL.lua", "Polestar", "PSNS")
-    lua.execute('''debugstack = function(level) local info = debug.getinfo(level + 1, "S")
-        return "[" .. (info and info.source:sub(2) or "?") .. "]:1: in function" end''')
+    lua.execute('''debugstack = function(level, count)
+        local lines = {}
+        for i = level, level + (count or 1) - 1 do
+            local info = debug.getinfo(i + 1, "S")
+            if info then lines[#lines + 1] = "[" .. info.source:sub(2) .. "]:1: in function" end
+        end
+        return table.concat(lines, "\\n")
+    end''')
     lua.execute("PSNS.Nav = { RegisterModule = function(module) PSNS.Nav.tick = module end, HandedOff = function() return false end }")
     load_file(lua, rxp.parent / "Polestar/Nav/Alerts.lua", "Polestar", "PSNS")
+    lua.execute("SlashCmdList = { POLESTAR = PSNS.RunCommand }")
     if not guides:
         lua.execute("LibStub = nil")
     load_guidefusion(lua)

@@ -364,6 +364,19 @@ function Trip.Riding()
     return ride and route and route[ride] and route[ride].board or nil
 end
 
+--- The next flight or ship to take. What the character already rides on does not count.
+---@return GFNode|nil
+function Trip.NextRide()
+    local node = Trip.Waypoint()
+    return node and node ~= Trip.Goal() and node or nil
+end
+
+--- Whether the way is still being looked for.
+---@return boolean
+function Trip.IsSearching()
+    return cancelApproach ~= nil and route == nil
+end
+
 --- Where the arrow points and how far it still is.
 ---@param player GFPathPoint
 ---@return GFPathPoint|nil aim

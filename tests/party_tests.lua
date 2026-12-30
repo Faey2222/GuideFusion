@@ -266,6 +266,26 @@ do
     says(GF.L.SYNC_GO).onClick() assert(select(2, source.GetActive()) > 3 and A.FindPlace(Y.place).ahead == 0, "did not get to the step")
     be(ann) assert(#P.members[1].problems == 2) GF.GroupWindow.Create() GF.GroupWindow.Read()
     be(bob) LOG[simple], DONE[before] = true, true Y.Tell() talk() be(ann) assert(#P.members[1].problems == 0)
+    -- the guide of the other one is not quite the same: both hear about it
+    do
+        be(ann) local own = assert(A.Outline()) assert(own == A.Outline() and own.steps > 20 and #own.quests > 5)
+        be(bob) assert(P.members[1].outline and P.members[1].outline.steps == own.steps)
+        local mineToo = assert(A.Outline()) local more, less, realOutline = nil, mineToo.quests[1], A.Outline
+        for _, id in ipairs(QD.AllIds()) do if id == mage then more = id end end
+        P.members[1].outline.quests[less], P.members[1].outline.quests[more] = nil, true
+        local d = assert(Y.Difference(P.members[1])) assert(tContains(d.theirs, more) and tContains(d.mine, less) and not d.isLength)
+        assert(Y.ReasonOf(more) == GF.L.DIFF_CLASS)
+        local line for _, l in ipairs(W1.Lines()) do if l.about then line = l end end
+        assert(line and line.icon == "alert" and table.concat(line.about, "|"):find(QD.Name(more), 1, true)) W1.Read()
+        for _, row in pairs(W1.rows) do if row.about then row.scripts.OnEnter(row) row.scripts.OnLeave(row) end end
+        P.members[1].outline.guide = "00" assert(not Y.Difference(P.members[1])) P.members[1].outline = nil assert(not Y.Difference(P.members[1]))
+        W.Receive("Ann Thorn", "D1:1:1:nonsense") W.Receive("Ann Thorn", "D1:1:1:" .. W.Pack("%;x;1")) assert(not P.members[1].outline)
+        W.Receive("Ann Thorn", "D1:1:1:" .. W.Pack(own.guide .. ";" .. (own.steps + 1) .. ";" .. P.WriteIds(mineToo.quests)))
+        assert(Y.Difference(P.members[1]).isLength)
+        W.Receive("Ann Thorn", "D1:1:1:" .. W.Pack(own.guide .. ";" .. mineToo.steps .. ";" .. P.WriteIds(mineToo.quests)))
+        assert(not Y.Difference(P.members[1]))
+        assert(realOutline == A.Outline)
+    end
     -- another guide is running: opened in a tab beside it
     be(bob) local elsewhere for _, ref in ipairs(source.GetGuides()) do if ref.id ~= common.id and A.Print(ref) then elsewhere = ref break end end
     assert(source.Activate(elsewhere)) GF.Tabs.Sync() assert(says(GF.L.SYNC_OPEN)) says(GF.L.SYNC_OPEN).onClick()

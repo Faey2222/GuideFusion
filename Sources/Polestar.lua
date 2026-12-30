@@ -775,10 +775,10 @@ local ROUTE_PINS = {
 }
 -- Offers that sit on the guide window but are frames of their own, and the bar at the world map's foot.
 local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer" }
--- Its buttons for the step. The other two, for rares and for full bags, have nothing to do with guides.
+-- Its buttons for the step and the one for full bags. The one for rares stays, it has nothing to do with guides.
 local STEP_BUTTONS = {
     "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarStepButton",
-    "PolestarTargetAnchor",
+    "PolestarTargetAnchor", "PolestarBagButton",
 }
 local hidesPins = false
 ---@type table<string, table>
@@ -931,28 +931,78 @@ local function guardAlerts()
 end
 guardAlerts()
 
--- What it says in the chat about its guide: a guide or a quest is finished, a step was skipped, which reward is best.
--- Told apart by the file it comes from. Replies to commands, warnings and what it did with money, bags or invitations stay.
----@type table<string, string[]>
-local CHATTER = {
-    Print = { "/Core/Engine.lua", "/UI/GuideFrame", "/Nav/Transit.lua" },
-    Notice = { "/Core/Automation.lua", "/QoL/Rewards.lua", "/QoL/XP.lua", "/QoL/Flight.lua" },
+-- What it says in the chat by itself stays away. Told apart by the file it comes from: what it deleted from the bags, a
+-- broken installation and its answers to clicks in the group finder are still told.
+---@type string[]
+local STILL_TOLD = {
+    "/Core/Data.lua", "/QoL/Space.lua", "/Nav/Journey.lua",
+    "/GroupFinder/Announce.lua", "/GroupFinder/Door.lua", "/GroupFinder/Comm.lua", "/GroupFinder/UI/",
+}
+-- So are its answers to a command, some of which take a while.
+local ANSWER_SECONDS = 10
+local askedAt = -ANSWER_SECONDS
+
+---@return boolean
+local function mayTalk()
+    if not isSilent or not debugstack or GetTime() - askedAt < ANSWER_SECONDS then
+        return true
+    end
+    local callers = debugstack(3, 4, 0):gsub("\\", "/")
+    for _, file in ipairs(STILL_TOLD) do
+        if callers:find("/Polestar" .. file, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Whether everybody else in the group sees the progress in GuideFusion.
+---@return boolean
+local function isGroupCovered()
+    for _, member in ipairs(ns.Party.members) do
+        if not member.hasAddon then
+            return false
+        end
+    end
+    return true
+end
+
+-- Its settings that answer differently meanwhile. It writes the progress of quests into the chat of the group, which
+-- the group window shows as well, and does so for everybody who has it.
+---@type table<string, fun(): boolean|nil>  nil: as the player has set it
+local ANSWERS = {
+    ["party.chat"] = function() return false end,
+    ["party.chatLoot"] = function() return false end,
+    ["party.chatHideOthers"] = function() return isGroupCovered() or nil end,
 }
 
 local function guardChat()
     local addon = getAddon()
-    for name, files in pairs(CHATTER) do
-        local say = addon and addon[name]
-        if addon and type(say) == "function" and debugstack then
-            addon[name] = function(...)
-                local caller = isSilent and debugstack(2, 1, 0):gsub("\\", "/") or ""
-                for _, file in ipairs(files) do
-                    if caller:find("/Polestar" .. file, 1, true) then
-                        return
-                    end
-                end
+    if not addon then
+        return
+    end
+    local say, get, answer = addon.Print, addon.Get, SlashCmdList and SlashCmdList.POLESTAR
+    if type(say) == "function" then
+        addon.Print = function(...)
+            if mayTalk() then
                 say(...)
             end
+        end
+    end
+    if type(answer) == "function" then
+        SlashCmdList.POLESTAR = function(...)
+            askedAt = GetTime()
+            return answer(...)
+        end
+    end
+    if type(get) == "function" then
+        addon.Get = function(path, ...)
+            local own = isSilent and ANSWERS[path]
+            local value = own and own()
+            if value ~= nil and own then
+                return value
+            end
+            return get(path, ...)
         end
     end
 end
@@ -1001,7 +1051,7 @@ end
 -- For the second half of the adapter, which takes steps over.
 Polestar.Access = {
     Ask = ask, Clean = clean, Each = each, Locate = locate, PlaceOf = placeOf, PlainText = plainText,
-    DungeonName = dungeonName, DUNGEONS = DUNGEONS,
+    DungeonName = dungeonName, DUNGEONS = DUNGEONS, CurrentGuide = currentGuide, NumbersOf = numbersOf, NumberNow = currentNumber,
 }
 
 ns.Polestar = Polestar

@@ -180,6 +180,7 @@ local function build(hubs, chain, paths)
                 mode = "fly", points = ns.Flights.Course(from.flight, to.flight) or Shape.Bow(from, to),
                 board = Travel.NewBoard("fly", from, to.name, goal),
             }
+            segments[#segments].board.flight, segments[#segments].board.from = to.flight, from.name
         else
             segments[#segments + 1] = {
                 mode = "ship", points = link.course, board = Travel.NewBoard("ship", from, to.name, goal),

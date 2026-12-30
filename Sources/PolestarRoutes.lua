@@ -457,3 +457,169 @@ end
 function Reader.Identify(ref)
     return table.concat({ PRINT_MARK, ref.id, Polestar.Version(ref.id) }, "\n")
 end
+
+-- For the group. Polestar plans a guide anew for each character: it puts steps of earlier guides in
+-- and leaves out what cannot be done. Common to everybody are the places in the guide it began with.
+
+---@type table<string, string>
+local LETTERS = { accept = "a", complete = "c", turnin = "t" }
+
+---@param guide table
+---@param index number
+---@return number line  place in the guide as Polestar brings it, or of the last such step before
+---@return boolean isOwn  false for a step Polestar has put in
+local function lineOf(guide, index)
+    if not (guide.base and guide.fromBase) then
+        return index, true
+    end
+    local line, at = 0, 0
+    for original, planned in pairs(guide.fromBase) do
+        if planned <= index and planned > at then
+            line, at = original, planned
+        end
+    end
+    return line, at == index
+end
+
+--- Quests a step is about, for this character.
+---@param step table
+---@param who table
+---@param isWhole boolean  with those the guide only suggests
+---@return GFSyncTask[]
+local function tasksOf(step, who, isWhole)
+    ---@type GFSyncTask[], table<string, boolean>
+    local tasks, isListed = {}, {}
+    if not Access.Ask("Guides", "Matches", step.only, who) then
+        return tasks
+    end
+    for _, goal in ipairs(Access.Each(step.goals)) do
+        local letter = type(goal.quest) == "number" and LETTERS[WORK[goal.t]]
+        if letter and not isListed[letter .. goal.quest] and (isWhole or not goal.optional)
+            and Access.Ask("Guides", "Matches", goal.only, who) then
+            isListed[letter .. goal.quest] = true
+            tasks[#tasks + 1] = { kind = letter, id = goal.quest }
+        end
+    end
+    return tasks
+end
+
+---@return table
+local function player()
+    return Access.Ask("Compat", "GetPlayerInfo") or {}
+end
+
+--- "a12_t13"
+---@param step table
+---@return string
+local function markOf(step)
+    ---@type string[]
+    local parts = {}
+    for i, task in ipairs(tasksOf(step, player(), true)) do
+        parts[i] = task.kind .. task.id
+    end
+    return table.concat(parts, "_")
+end
+
+function Reader.Place(print)
+    local guide = Access.CurrentGuide()
+    if not guide then
+        return nil
+    end
+    local index = Access.Ask("Engine", "GetStepIndex")
+    ---@type GFPlaceInGuide
+    local place = {
+        guide = print, chapter = 1, line = #(guide.base and guide.base.steps or guide.steps) + 1, mark = "",
+        step = Access.NumberNow(guide), total = math.max(1, #Access.NumbersOf(guide).list),
+    }
+    if index then
+        local line, isOwn = lineOf(guide, index)
+        place.line, place.mark = line, isOwn and "" or markOf(guide.steps[index])
+    end
+    return place
+end
+
+--- Number of a step others are at.
+---@param guide table
+---@param place GFPlaceInGuide
+---@return number
+---@return boolean isSame  false: the last step before it
+local function numberAt(guide, place)
+    local known = Access.NumbersOf(guide)
+    if place.mark ~= "" then
+        ---@type table<string, boolean>
+        local wanted = {}
+        for part in place.mark:gmatch("[^_]+") do
+            wanted[part] = true
+        end
+        local who = player()
+        for number, index in ipairs(known.indices) do
+            for _, task in ipairs(tasksOf(guide.steps[index], who, true)) do
+                if wanted[task.kind .. task.id] then
+                    return number, true
+                end
+            end
+        end
+    end
+    local base = guide.base or guide
+    if place.line > #base.steps then
+        return math.max(1, #known.list), true -- done with the guide
+    end
+    local line = place.line
+    while line > 0 and guide.fromBase and not guide.fromBase[line] do
+        line = line - 1
+    end
+    if line < 1 then
+        return 1, false
+    end
+    local index = guide.fromBase and guide.fromBase[line] or line
+    local number = Access.Ask("Engine", "StepNumberOf", guide, index) or 1
+    if known.indices[number] == index then
+        return number, line == place.line and place.mark == ""
+    end
+    return math.max(1, number - 1), false
+end
+
+function Reader.FindPlace(place)
+    local guide = Access.CurrentGuide()
+    if not guide then
+        return nil
+    end
+    local number, isSame = numberAt(guide, place)
+    ---@type string|nil
+    local text
+    if isSame then
+        -- How far the player is with it says nothing about the others.
+        text = Polestar.GetStepLines(number)[1].text:gsub("\n.*", ""):gsub("%s+%d+/%d+$", "")
+    end
+    return { ahead = number - Access.NumberNow(guide), isSame = isSame, text = text }
+end
+
+function Reader.GoTo(number)
+    Polestar.SetStep(number)
+    return select(2, Polestar.GetActive()) == number
+end
+
+function Reader.CurrentTasks()
+    local guide, index = Access.CurrentGuide(), Access.Ask("Engine", "GetStepIndex")
+    local step = guide and index and guide.steps[index]
+    return step and tasksOf(step, player(), false) or {}
+end
+
+function Reader.Content()
+    local guide = Access.CurrentGuide()
+    if not guide then
+        return nil, 0, function() end
+    end
+    local known = Access.NumbersOf(guide)
+    return known, #known.list, function(add)
+        local who = player()
+        for index, step in ipairs(guide.steps) do
+            local number = Access.Ask("Engine", "StepNumberOf", guide, index)
+            if step.along or known.indices[number] == index then
+                for _, task in ipairs(tasksOf(step, who, true)) do
+                    add(task.id)
+                end
+            end
+        end
+    end
+end

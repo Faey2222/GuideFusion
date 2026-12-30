@@ -1,6 +1,6 @@
 local _, ns = ...
 
-local Wire, Party, Adapter, Routes = ns.Wire, ns.Party, ns.RouteAdapter, ns.Routes
+local Wire, Party, Adapter = ns.Wire, ns.Party, ns.RouteAdapter
 local QuestData, Settings = ns.QuestData, ns.Settings
 
 -- One player shows the group the step they are at. Everyone's own GuideFusion then checks what
@@ -24,10 +24,12 @@ local MAX_TASKS, MAX_PROBLEMS, MAX_DEPTH = 15, 5, 12
 
 ---@type string|nil, string|nil, number
 local toldStep, toldProblems, toldNewcomers = nil, nil, 0
+---@type GFOutline|nil  as last sent
+local toldOutline
 
 local function clear()
     Sync.leader, Sync.isLeader, Sync.place, Sync.tasks, Sync.problems = nil, false, nil, {}, {}
-    toldStep, toldProblems = nil, nil
+    toldStep, toldProblems, toldOutline = nil, nil, nil
     for _, member in ipairs(Party.members) do
         member.problems = nil
     end
@@ -213,6 +215,93 @@ function Sync.Share(id)
 end
 
 ---------------------------------------------------------------------------------------------
+-- The same guide is not the same for everybody: class, race and what is done already decide
+
+---@class GFDifference
+---@field theirs number[]  quests only the other one has in the guide
+---@field mine number[]
+---@field isLength boolean the quests are the same, but some steps without any are not
+
+--- Tells the others which quests the player's guide has, if it is the shared one.
+local function tellOutline()
+    local own = Adapter.Outline()
+    if own and own ~= toldOutline and Sync.place and own.guide == Sync.place.guide and (Sync.isLeader or Settings.Get("partyShare"))
+        and Wire.Send("D", Wire.Pack(("%s;%d;%s"):format(own.guide, own.steps, Party.WriteIds(own.quests)))) then
+        toldOutline = own
+    end
+end
+
+Wire.On("D", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local guide, steps, quests = (member and Wire.Unpack(text) or ""):match("^(R?%x+);(%d+);([%d,]*)$")
+    if member and guide then
+        member.outline = { guide = guide, steps = tonumber(steps), quests = Party.ReadIds(quests) }
+        Party.Changed()
+    end
+end)
+
+--- How the guide of a member differs from the player's own.
+---@param member GFPartyMember
+---@return GFDifference|nil  nil if it does not, or while that is unknown
+function Sync.Difference(member)
+    local own, other = Adapter.Outline(), member.outline
+    if not (own and other) or own.guide ~= other.guide then
+        return nil
+    end
+    ---@type GFDifference
+    local difference = { theirs = {}, mine = {}, isLength = false }
+    ---@type table<number, boolean>
+    local has = {}
+    for _, id in ipairs(own.quests) do
+        has[id] = true
+        if not other.quests[id] then
+            table.insert(difference.mine, id)
+        end
+    end
+    for id in pairs(other.quests) do
+        if not has[id] then
+            table.insert(difference.theirs, id)
+        end
+    end
+    table.sort(difference.theirs)
+    -- Routes made by GuideFusion join and leave out steps, so their number says nothing.
+    difference.isLength = own.guide:sub(1, 1) ~= "R" and own.steps ~= other.steps and #difference.mine + #difference.theirs == 0
+    return (difference.isLength or #difference.mine + #difference.theirs > 0) and difference or nil
+end
+
+--- Why a quest is only in the guide of one of them, as far as that can be told.
+---@param id number
+---@param member GFPartyMember|nil  who lacks it, nil: the player
+---@return string|nil
+function Sync.ReasonOf(id, member)
+    if not QuestData.IsAvailable() then
+        return nil
+    elseif member then
+        return not QuestData.Suits(id, member.classId, member.raceId) and ns.L.DIFF_CLASS or nil
+    end
+    return not QuestData.IsForPlayer(id) and ns.L.DIFF_CLASS or Adapter.Facts().IsDone(id) and ns.L.DIFF_DONE or nil
+end
+
+--- Whether the shared step is about quests that are not in the guide of a member at all.
+---@param member GFPartyMember
+---@return boolean
+function Sync.LacksStep(member)
+    local other = member.outline
+    if not (other and Sync.place) or other.guide ~= Sync.place.guide or #Sync.tasks == 0 then
+        return false
+    end
+    for _, task in ipairs(Sync.tasks) do
+        if other.quests[task.id] then
+            return false
+        end
+    end
+    return true
+end
+
+--- Name of a quest, or its number.
+Sync.QuestName = nameOf
+
+---------------------------------------------------------------------------------------------
 -- Talking
 
 --- Shows the group the player's own step from now on.
@@ -252,7 +341,7 @@ end
 --- Tells what changed: the step of the leader, and what the player lacks for it.
 function Sync.Tell()
     if toldNewcomers ~= Party.newcomers then
-        toldNewcomers, toldStep, toldProblems = Party.newcomers, nil, nil
+        toldNewcomers, toldStep, toldProblems, toldOutline = Party.newcomers, nil, nil, nil
     end
     if Sync.isLeader then
         local place = Adapter.Place()
@@ -272,6 +361,7 @@ function Sync.Tell()
     elseif not Sync.leader then
         return
     end
+    tellOutline()
     local problems = Sync.Check(Sync.tasks)
     local text = #problems > 0 and table.concat(problems, ",") or "-"
     if text ~= toldProblems then
@@ -338,11 +428,7 @@ function Sync.GuideRef()
     if not place or place.guide == "" then
         return nil
     end
-    local route = Routes.OfShare((place.guide:gsub("^R", "")))
-    if place.guide:sub(1, 1) == "R" then
-        return route and Adapter.RefOf(route, place.chapter) or nil
-    end
-    return Adapter.Prints()[place.guide]
+    return Adapter.RefOfPlace(place)
 end
 
 --- Opens the leader's guide in a tab, if it is not open yet, and goes to their step.
@@ -359,7 +445,17 @@ function Sync.Follow()
     if not Adapter.FindPlace(Sync.place) then
         ok, err = ns.Tabs.Open(ref)
     end
-    return ok and Adapter.GoTo(Sync.place), err
+    if not ok then
+        return false, err
+    end
+    local found = Adapter.FindPlace(Sync.place)
+    if found and found.isMissing then
+        return false, ns.L.SYNC_NO_STEP
+    end
+    if not Adapter.GoTo(Sync.place) then
+        return false, ns.L.SYNC_STEP_CLOSED
+    end
+    return true, nil
 end
 
 Party.OnChange(function()

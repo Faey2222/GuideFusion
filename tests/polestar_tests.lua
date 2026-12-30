@@ -126,6 +126,51 @@ P.GoToStep(-1) RunTimers() assert(select(2, Src.GetActive()) == step)
 for i = 1, #list do assert(P.GetStepText(i) ~= "") end
 assert(select(2, P.GetStepText(step)) and not select(2, P.GetStepText(ahead)))
 
+-- in a group: the place, and that of others in the same guide
+do
+    local A = GF.RouteAdapter
+    local find = GF.Router.Find GF.Router.Find = function() return function() end end -- the ways do not matter here
+    local own = assert(A.Place(), "no place") assert(own.guide:find("^%x+$") and own.step == step and own.total == #list and own.mark:find("^[%w_]*$"))
+    assert(A.RefOfPlace(own).id == guide.id and A.FindPlace(own).ahead == 0 and A.FindPlace(own).isSame)
+    local places = {}
+    for i = step, math.min(#list, step + 25) do
+        P.SetStep(i) RunTimers()
+        if select(2, Src.GetActive()) == i then
+            places[#places + 1] = A.Place() A.CurrentTasks()
+            local found = A.FindPlace(places[#places]) assert(found.ahead == 0 and found.isSame and found.text and found.text ~= "", i)
+        end
+    end
+    assert(#places > 5) P.SetStep(step) RunTimers()
+    assert(A.FindPlace(places[4]).ahead == places[4].step - step and A.StepOf(A.FindPlace(places[4])) == places[4].step)
+    assert(A.GoTo(places[4])) assert(A.FindPlace(places[4]).ahead == 0) P.SetStep(step) RunTimers()
+    local out = assert(A.Outline()) assert(#out.quests > 10 and out.steps == #list and A.Outline() == out)
+    -- the same guide as Polestar plans it for somebody with other quests: two steps put in, one left out
+    local plain, get = E.GetGuide(), E.GetGuide
+    local g = plain.base or plain
+    local planned = setmetatable({ base = g, steps = {}, fromBase = {} }, { __index = g })
+    local extra = { title = "Extra", goals = { { t = "accept", quest = 999999, title = "Extra" } } }
+    for s, st in ipairs(g.steps) do
+        if s == 3 then planned.steps[#planned.steps + 1] = extra end
+        if s ~= 5 then planned.steps[#planned.steps + 1] = st planned.fromBase[s] = #planned.steps end
+    end
+    local index = E.GetStepIndex local at = 3
+    E.GetGuide, E.GetStepIndex = function() return planned end, function() return at end
+    local put = A.Place() assert(put.mark == "a999999" and put.line == 2, put.mark .. put.line)
+    assert(A.FindPlace(put).isSame and A.FindPlace(put).ahead == 0)
+    at = 6 local later = A.Place() assert(later.mark == "" and later.line == 6, later.line)
+    at = 5 assert(A.Place().line == 4)
+    local gone = A.FindPlace({ guide = own.guide, chapter = 1, line = 5, mark = "", step = 5, total = 9 }) assert(not gone.isSame and gone.ahead <= 0)
+    assert(A.FindPlace({ guide = own.guide, chapter = 1, line = #g.steps + 1, mark = "", step = 5, total = 9 }).isSame)
+    assert(tContains(A.Outline().quests, 999999))
+    E.GetGuide, E.GetStepIndex = get, index
+    assert(not A.FindPlace(put).isSame and A.Outline() ~= out and #A.Outline().quests == #out.quests)
+    print("   group: " .. #places .. " steps found, " .. #out.quests .. " quests")
+    -- side guides are recognised as well
+    local side for _, ref in ipairs(refs) do side = side or ref.isSide and ref end
+    if side then assert(A.RefOfPlace({ guide = A.Print(side), chapter = 1 }).id == side.id) end
+    GF.Router.Find = find
+end
+
 -- window, arrow, tabs and buttons take it from there
 SW.Read() SW.TidyUp() assert(SW.frame:IsShown() and SW.frame.name:GetText() ~= "" and GF.Theme.isForeign)
 T.Refresh() RunTimers()
@@ -166,7 +211,7 @@ do
 end
 
 -- only the windows that double GuideFusion go away, and nothing is stored for it
-for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer", "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarRareButton" }) do
+for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer", "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarBagButton", "PolestarRareButton" }) do
     _G[name] = CreateFrame("Frame", nil, UIParent)
 end
 local pins, lines = {}, CreateFrame("Frame", nil, UIParent)
@@ -175,7 +220,7 @@ Polestar.RouteLines = { GetWorldFrame = function() return lines end }
 SW.TidyUp()
 local function isAway(name) return _G[name]:GetParent() ~= UIParent end
 assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and isAway("PolestarStepButton") and isAway("PolestarTargetRow1"))
-for _, name in ipairs({ "Hearth", "Item", "Target", "Travel" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
+for _, name in ipairs({ "Hearth", "Item", "Target", "Travel", "Bag" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
 assert(isAway("PolestarClassToast") and isAway("PolestarMapInfo") and isAway("PolestarFlightTimer") and isAway("PolestarArcadeOffer"))
 assert(not isAway("PolestarQuestRoom") and not Polestar.Hidden() and pins["nav.goals"] == false and lines:GetAlpha() == 0)
 -- its window and its arrow stay away, buttons and numbers can come back
@@ -200,7 +245,7 @@ if hasRXP then
     assert(GF.RouteAdapter.Place() and #GF.ActionBar.signature >= 0)
     Src.Notice(rxp)
     E.SetGuide(leveling[1].id == guide.id and leveling[2].id or leveling[1].id) RunTimers() -- in Polestar's own menu
-    assert(Src.GetActive().sourceId == "polestar" and not GF.RouteAdapter.Place())
+    assert(Src.GetActive().sourceId == "polestar" and GF.RouteAdapter.Place().guide == GF.RouteAdapter.Print(Src.GetActive()))
     -- every further step of the other addon changes nothing
     Src.Notice(rxp) assert(Src.GetActive().sourceId == "polestar")
     SW.Read() local open, active = GF.Tabs.List() assert(open[active].sourceId == "polestar")
@@ -256,15 +301,30 @@ do
     star.PlaySound(1) star.PlaySoundFile("a") assert(played == 2, "Polestar plays sounds in another way")
     P.SetVisible(false, false, false, false, false)
     assert(star.PlaySound(1) == false and star.PlaySoundFile("a") == false and played == 2) PlaySound, PlaySoundFile = sound, file
-    -- what it says about its guide stays out of the chat, everything else is still told by its real functions
+    -- what it says by itself stays out of the chat, with its real functions
     local lines, chat = 0, DEFAULT_CHAT_FRAME DEFAULT_CHAT_FRAME = { AddMessage = function() lines = lines + 1 end }
     local function from(file, name) loadstring("Polestar." .. name .. "('text') return 1", "@Interface/AddOns/Polestar/" .. file)() local n = lines lines = 0 return n end
-    for _, case in ipairs({ { "UI/GuideFrameBanner.lua", "Print" }, { "Core/Engine.lua", "Print" }, { "Core/Automation.lua", "Notice" }, { "QoL/Rewards.lua", "Notice" } }) do
+    for _, case in ipairs({ { "UI/GuideFrameBanner.lua", "Print" }, { "Core/Engine.lua", "Print" }, { "Core/Automation.lua", "Notice" }, { "QoL/Rewards.lua", "Notice" },
+        { "Core/Automation.lua", "Print" }, { "Quests/Party.lua", "Print" }, { "Nav/Nav.lua", "Print" }, { "QoL/Vendor.lua", "Notice" }, { "Core/Closes.lua", "Print" } }) do
         assert(from(case[1], case[2]) == 0, case[1] .. " still talks")
         P.SetVisible(true, false, false, false, false) assert(from(case[1], case[2]) == 1, case[1]) P.SetVisible(false, false, false, false, false)
     end
-    assert(from("Core/Closes.lua", "Print") == 1 and from("QoL/Vendor.lua", "Notice") == 1 and from("Core/Init.lua", "Print") == 1)
+    assert(from("QoL/Space.lua", "Print") == 1 and from("Core/Data.lua", "Print") == 1 and from("GroupFinder/UI/Widgets.lua", "Print") == 1)
+    -- answers to a command are told, for a while
+    do
+        local clock, now = GetTime, GetTime() + 1000 GetTime = function() return now end
+        assert(from("Core/Commands.lua", "Print") == 0) SlashCmdList.POLESTAR("nonsense") assert(lines > 0, "no answer") lines = 0
+        assert(from("Core/Commands.lua", "Print") == 1) now = now + 11 assert(from("Core/Commands.lua", "Print") == 0) GetTime = clock
+    end
     DEFAULT_CHAT_FRAME = chat
+    -- nor does it write to the group; the lines of others go once all of them have GuideFusion
+    do
+        local members = GF.Party.members
+        assert(star.Get("party.chat") == false and star.Get("party.chatLoot") == false and type(star.Get("ui.sounds")) == "boolean")
+        GF.Party.members = { { hasAddon = true }, { hasAddon = false } } assert(not star.Get("party.chatHideOthers"))
+        GF.Party.members = { { hasAddon = true } } assert(star.Get("party.chatHideOthers") == true) GF.Party.members = members
+        P.SetVisible(true, false, false, false, false) assert(not star.Get("party.chatHideOthers")) P.SetVisible(false, false, false, false, false)
+    end
     -- its banner before a ship or the tram arrives, with the real check
     local shown, ns, nav = 0, star.GuideShown, star.Nav
     local notice, banner = nav.alerts.ShowNotice, nav.alerts.ShowBanner

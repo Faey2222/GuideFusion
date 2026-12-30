@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.34.0-alpha
+
+- The step window says which flight, ship or tram comes next on the way to a step, like the arrow does, and where the
+  flight starts.
+- The flight map marks the flight point the way goes on to.
+- Routes from DungeonJournal and guides of Polestar can be synchronised in a group and show who is at which step.
+  Everyone in the group needs this version for it.
+- While a guide is synchronised, the group window says if it differs between you, by class, race, chosen dungeons or
+  quests that are done already. Point at the line to see which quests that are.
+- Routes from DungeonJournal lead to every area a quest needs, not only to the first one, and leave out what is done.
+- Polestar's button for full bags is hidden together with its other buttons.
+- Polestar no longer writes the progress of your quests into the chat of the group, and tells nothing in the chat by
+  itself any more. Its answers to commands and warnings about its installation or deleted items are still shown.
+
 ## 0.33.1-alpha
 
 - Polestar no longer writes in the chat that a guide or a level is finished, which reward is best or what its guide

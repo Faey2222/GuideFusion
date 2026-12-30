@@ -279,7 +279,7 @@ end
 ---@type GFFlight|nil
 local current
 -- What the open flight map shows.
----@type table<number, { id: number, name: string }>, number|nil
+---@type table<number, { id: number, name: string, isOpen: boolean }>, number|nil
 local slots, here = {}, nil
 
 local function readFlightMap()
@@ -287,7 +287,10 @@ local function readFlightMap()
     local nodes = map and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes(map)
     slots, here = {}, nil
     for _, node in ipairs(nodes or {}) do
-        slots[node.slotIndex] = { id = node.nodeID, name = node.name }
+        slots[node.slotIndex] = {
+            id = node.nodeID, name = ns.Plain(node.name),
+            isOpen = not Enum.FlightPathState or node.state ~= Enum.FlightPathState.Unreachable,
+        }
         seen().names = seen().names or {}
         seen().names[node.nodeID] = ns.Plain(node.name)
         if Enum.FlightPathState and node.state ~= Enum.FlightPathState.Unreachable then
@@ -302,6 +305,19 @@ local function readFlightMap()
         seen().maps[player.instance] = true
         ns.Trip.Refresh()
     end
+end
+
+--- Where the open flight map has a flight point the character can fly to from here.
+---@param id number
+---@return number|nil slot
+---@return string|nil name
+function Flights.SlotOf(id)
+    for slot, node in pairs(slots) do
+        if node.id == id and node.id ~= here and node.isOpen then
+            return slot, node.name
+        end
+    end
+    return nil, nil
 end
 
 ---@param slot number

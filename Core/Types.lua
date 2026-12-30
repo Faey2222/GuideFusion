@@ -22,6 +22,8 @@
 ---@field title string|nil     only the line that gave the node its kind
 ---@field path GFPath|nil       walking path from the previous node
 ---@field isPathless boolean|nil  a path was searched but none exists
+---@field flight number|nil     where a flight goes: id of the flight point
+---@field from string|nil       where a flight starts
 
 ---@class GFPathPoint
 ---@field wx number

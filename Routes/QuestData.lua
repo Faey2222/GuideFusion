@@ -32,6 +32,7 @@ local DUNGEONS = {
 ---@field kind "kill"|"object"|"item"|"event"
 ---@field name string|nil
 ---@field place GFPlace|nil
+---@field item number|nil
 
 ---@class GFInstance
 ---@field area number
@@ -306,7 +307,7 @@ function QuestData.Objectives(id)
         for _, object in ipairs(get("Item", item[1], "objectDrops") or {}) do
             place = place or entityPlace("Object", object)
         end
-        result[#result + 1] = { kind = "item", name = get("Item", item[1], "name"), place = place }
+        result[#result + 1] = { kind = "item", name = get("Item", item[1], "name"), place = place, item = item[1] }
     end
     for _, kill in pairs(objectives[5] or {}) do
         local npc = type(kill[1]) == "table" and kill[1][1] or kill[1]

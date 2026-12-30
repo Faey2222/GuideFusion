@@ -16,6 +16,7 @@ local WIDTH, HEADER, PADDING, GAP, LINE_GAP = 280, 32, 14, 8, 4
 local BUTTON, ICON, INDENT, DOCK_GAP = 20, 12, 20, 9
 local READ_SECONDS = 0.5
 local MAX_SHOWN_PROBLEMS = 3
+local MAX_SHOWN_QUESTS = 8
 
 function GroupWindow.Create()
     local frame = CreateFrame("Frame", "GuideFusionGroup", UIParent, "BackdropTemplate")
@@ -85,11 +86,14 @@ local function getRow(index)
     row:SetScript("OnEnter", function()
         if row.onClick then
             ns.Motion.Light(row.wash, true)
-            if row.tip then
-                ns.Tip:SetOwner(row, "ANCHOR_LEFT")
-                ns.Tip:SetText(row.tip)
-                ns.Tip:Show()
+        end
+        if row.tip then
+            ns.Tip:SetOwner(row, "ANCHOR_LEFT")
+            ns.Tip:SetText(row.tip)
+            for _, text in ipairs(row.about or {}) do
+                ns.Tip:AddLine(text, unpack(Theme.colors.text))
             end
+            ns.Tip:Show()
         end
     end)
     row:SetScript("OnLeave", function()
@@ -116,6 +120,7 @@ end
 ---@field isIndented boolean|nil
 ---@field gap number|nil        room above it
 ---@field tip string|nil
+---@field about string[]|nil    below the tip
 ---@field onClick fun()|nil
 
 ---@param member GFPartyMember
@@ -139,7 +144,7 @@ local function placeOf(member)
     end
     local found = Adapter.FindPlace(place)
     if not found then
-        local ref = Adapter.Prints()[place.guide]
+        local ref = place.guide ~= "" and Adapter.RefOfPlace(place) or nil
         return L.PARTY_OTHER, muted, (ref and Theme.GuideName(ref.name, ref) .. "  ·  " or "") .. L.PARTY_STEP:format(place.step, place.total)
     end
     local note = found.text or L.PARTY_STEP:format(place.step, place.total)
@@ -148,7 +153,9 @@ local function placeOf(member)
     elseif member.tasks > 1 then
         note = note .. "  " .. Theme.InColor(member.tasksDone .. "/" .. member.tasks, Theme.colors.accent)
     end
-    if found.ahead == 0 then
+    if found.isMissing then
+        return L.PARTY_ELSEWHERE, muted, note
+    elseif found.ahead == 0 then
         return L.PARTY_SAME, Theme.colors.done, note
     end
     return (found.ahead > 0 and L.PARTY_AHEAD or L.PARTY_BEHIND):format(math.abs(found.ahead)),
@@ -183,6 +190,36 @@ local function addProblems(lines, problems, isOwn)
     end
 end
 
+--- Says that somebody's guide is not quite the same, and what is different.
+---@param lines GFGroupLine[]
+---@param member GFPartyMember
+local function addDifference(lines, member)
+    local difference = Sync.Difference(member)
+    if not difference then
+        return
+    end
+    ---@type string[]
+    local about = {}
+    ---@param ids number[]
+    ---@param title string
+    ---@param lacking GFPartyMember|nil
+    local function list(ids, title, lacking)
+        about[#about + 1] = #ids > 0 and Theme.InColor(title, Theme.colors.accent) or nil
+        for i = 1, math.min(#ids, MAX_SHOWN_QUESTS) do
+            local reason = Sync.ReasonOf(ids[i], lacking)
+            about[#about + 1] = Sync.QuestName(ids[i]) .. (reason and Theme.InColor("  " .. reason, Theme.colors.muted) or "")
+        end
+        about[#about + 1] = #ids > MAX_SHOWN_QUESTS and L.DIFF_MORE:format(#ids - MAX_SHOWN_QUESTS) or nil
+    end
+    list(difference.theirs, L.DIFF_ONLY:format(member.shown), nil)
+    list(difference.mine, L.DIFF_ONLY_YOU, member)
+    local count = #difference.theirs + #difference.mine
+    lines[#lines + 1] = {
+        text = difference.isLength and L.DIFF_STEPS or L.DIFF_QUESTS:format(count), role = "note", color = Theme.colors.hint,
+        icon = "alert", isIndented = true, tip = L.DIFF_HINT, about = about,
+    }
+end
+
 --- The step everyone shall do together.
 ---@param lines GFGroupLine[]
 local function addSync(lines)
@@ -208,11 +245,14 @@ local function addSync(lines)
             end
         end
     end
+    if Sync.leader and found and not found.isSame then
+        lines[#lines + 1] = { text = L.SYNC_NO_STEP, role = "note", color = Theme.colors.hint, icon = "alert", isIndented = true }
+    end
     if #Sync.problems > 0 then
         lines[#lines + 1] = { text = L.SYNC_YOU_NEED, role = "small", color = Theme.colors.muted, gap = 2 }
         addProblems(lines, Sync.problems, true)
     end
-    if Sync.leader and Sync.GuideRef() and not (found and found.ahead == 0) then
+    if Sync.leader and not (found and found.ahead == 0) and Sync.GuideRef() then
         lines[#lines + 1] = {
             text = found and L.SYNC_GO or L.SYNC_OPEN, role = "note", color = Theme.colors.accent, icon = found and "play" or "plus", isIndented = true,
             onClick = function()
@@ -242,8 +282,13 @@ function GroupWindow.Lines()
             color = classColor(member), side = side, sideColor = sideColor, gap = GAP,
         }
         lines[#lines + 1] = note and { text = note, role = "note", color = Theme.colors.text } or nil
+        if isSynced and (Sync.isLeader or member.name == Sync.leader) then
+            addDifference(lines, member)
+        end
         if isSynced and member.hasAddon and member.name ~= Sync.leader and member.problems then
-            if #member.problems == 0 then
+            if #member.problems == 0 and Sync.LacksStep(member) then
+                lines[#lines + 1] = { text = L.SYNC_LACKS_STEP, role = "note", color = Theme.colors.hint, icon = "alert", isIndented = true }
+            elseif #member.problems == 0 then
                 lines[#lines + 1] = { text = L.SYNC_READY, role = "note", color = Theme.colors.done, icon = "done", isIndented = true }
             else
                 addProblems(lines, member.problems, false)
@@ -259,7 +304,7 @@ function GroupWindow.Draw(lines)
     for i, line in ipairs(lines) do
         local row = getRow(i)
         top = top + (line.gap or 0)
-        row.onClick, row.tip = line.onClick, line.tip
+        row.onClick, row.tip, row.about = line.onClick, line.tip, line.about
         Theme.StyleText(row.text, line.role, line.color)
         Theme.StyleText(row.side, "small", line.sideColor or Theme.colors.muted)
         row.side:SetText(line.side or "")
@@ -303,7 +348,7 @@ function GroupWindow.Read()
     local lines = GroupWindow.Lines()
     local parts = { tostring(Sync.isLeader) }
     for _, line in ipairs(lines) do
-        parts[#parts + 1] = line.text .. "|" .. (line.side or "") .. tostring(line.onClick ~= nil)
+        parts[#parts + 1] = line.text .. "|" .. (line.side or "") .. tostring(line.onClick ~= nil) .. table.concat(line.about or {}, "|")
     end
     local signature = table.concat(parts, "\n")
     if signature ~= GroupWindow.signature then

@@ -28,6 +28,7 @@ ns.Party = Party
 ---@field done table<number, boolean>|nil
 ---@field log table<number, "log"|"ready">|nil
 ---@field place GFPlaceInGuide|nil
+---@field outline { guide: string, steps: number, quests: table<number, boolean> }|nil  while a guide is synchronised
 ---@field tasksDone number
 ---@field tasks number
 ---@field have number|nil      of what the step wants collected or killed
@@ -242,6 +243,8 @@ local function readIds(text)
     end
     return ids
 end
+
+Party.WriteIds, Party.ReadIds = writeIds, readIds
 
 ---@return string
 local function writeState()

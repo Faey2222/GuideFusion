@@ -123,6 +123,73 @@ do
     GuideFusionRoutes.tabs, loaded = nil, nil RXPNS.LoadGuide(RXPNS, RXPNS.emptyGuide or { empty = true, steps = {} }) loaded = nil
 end
 
+-- two players in a group: each has a route made for themselves, the steps are found by their quests
+do
+    local C = GF.Sources.Get("journal")
+    local ref for _, r in ipairs(C.GetGuides()) do if not ref and #C.ReadChapter(r).nodes > 6 then ref = r end end
+    assert(GF.Sources.Activate(ref)) RunTimers()
+    local theirs = R.list[loaded.gfroute] local places, entries = {}, theirs.entries
+    for i, e in ipairs(entries) do
+        assert(A.Activate(theirs, e.step.uid))
+        places[i] = assert(A.Place()) assert(places[i].guide:find("^R%x+$") and places[i].mark:find("^[%w%+_]+$"), places[i].mark)
+        local found = A.FindPlace(places[i]) assert(found and found.isSame and math.abs(found.ahead) <= 1, i .. " " .. found.ahead)
+    end
+    local all = #A.Outline().quests assert(all > 0)
+    local sign, first = places[1].guide, nil
+    for _, e in ipairs(entries) do first = first or e.step.accepts[1] end
+    assert(first) R.Delete(theirs)
+    -- not started here: offered by the journal, and started by following
+    now = (now or 0) + 10 GetTime = function() return now end
+    assert(A.RefOfPlace(places[1]).sourceId == "journal" and not A.RefOfPlace({ guide = "Rffffffffff", chapter = 1 }))
+    DONE[first] = true
+    assert(GF.Sources.Activate(ref)) RunTimers()
+    local mine = R.list[loaded.gfroute] assert(A.Place().guide == sign and #A.Outline().quests < all)
+    local same, near, told = 0, 0, 0
+    for i, place in ipairs(places) do
+        local found = assert(A.FindPlace(place))
+        if found.isSame then same = same + 1 told = told + (found.text and 1 or 0) assert(A.GoTo(place) and A.FindPlace(place).ahead == 0, i) else near = near + 1 end
+    end
+    print(("  %s: %d steps for one, %d for the other, %d found, %d not"):format(ref.name, #places, #mine.entries, same, near))
+    assert(same > 0 and near > 0 and told > 0)
+    DONE[first] = nil R.Delete(mine)
+    GuideFusionRoutes.tabs, loaded = nil, nil RXPNS.LoadGuide(RXPNS, RXPNS.emptyGuide or { empty = true, steps = {} }) loaded = nil
+end
+
+-- a quest that sends to several areas: each has a step of its own, and nothing is left for one that leads to all
+do
+    local Q = GF.QuestData
+    local function stepsOf(route, id)
+        local found = {}
+        for _, e in ipairs(route.entries) do
+            local places, only = {}, {}
+            for _, el in ipairs(e.step.raw.elements) do
+                if el.tag == "goto" then places[#places + 1] = el elseif el.tag == "complete" and el.questId == id then only[#only + 1] = el.obj end
+            end
+            if #only > 0 then found[#found + 1] = { places = places, only = only } end
+        end
+        return found
+    end
+    if PLAYER.faction == "Alliance" then
+        local level = PLAYER.level PLAYER.level = 50
+        LOG[1452] = true
+        local three = stepsOf(D.Build({ "Sunken Temple" }), 1452) local seen, maps = {}, {}
+        assert(#three == 3, #three)
+        for _, s in ipairs(three) do assert(#s.only == 1 and #s.places == 1 and not seen[s.only[1]]) seen[s.only[1]] = true maps[s.places[1].zone] = true end
+        assert(maps[1444] and maps[1446], "an area is missing")
+        local log, plan = C_QuestLog, J.RoutePlan
+        -- the same without the help of the journal, one part done already
+        J.RoutePlan = function(name) local l = {} for _, s in ipairs(plan(name)) do if not s.id:find("^goto:1452") then l[#l + 1] = s end end return l end
+        assert(#stepsOf(D.Build({ "Sunken Temple" }), 1452) == 3)
+        C_QuestLog = setmetatable({ GetQuestObjectives = function(id) return id == 1452 and { { finished = true }, {}, {} } or {} end }, { __index = log })
+        local two = stepsOf(D.Build({ "Sunken Temple" }), 1452) assert(#two == 2 and two[1].places[1].zone == 1444 and two[2].places[1].zone == 1444)
+        -- another count than in the data: the numbers cannot be trusted
+        C_QuestLog = setmetatable({ GetQuestObjectives = function() return { {}, {} } end }, { __index = log })
+        assert(#stepsOf(D.Build({ "Sunken Temple" }), 1452) == 1)
+        C_QuestLog, J.RoutePlan, LOG[1452], PLAYER.level = log, plan, nil, level
+        for _, r in ipairs({ unpack((function() local l = {} for _, x in pairs(R.list) do l[#l + 1] = x end return l end)()) }) do R.Delete(r) end
+    end
+end
+
 -- the button of the journal
 D.Install()
 local function openByButton(name) J.ToggleRoute(name) RunTimers() end

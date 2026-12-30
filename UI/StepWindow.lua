@@ -39,7 +39,7 @@ local FINISHED_AT_ONCE = 3
 -- Sign after the guide's name: it opens a menu.
 local PICK_ICON, PICK_ROOM = 9, 16
 local HEAD_BUTTONS = 3
-local MAX_RULES = 2
+local MAX_RULES = 3
 -- With a limited height: what is left at least of the current step and of the list.
 local BODY_MIN, LIST_MIN = 60, 80
 local WHEEL_STEP = 30
@@ -316,17 +316,44 @@ function StepWindow.GetRow(index)
     return row
 end
 
+---@type GFNode|nil
+local shownRide
+
+--- The flight or ship the way of the current step goes on with, unless the guide says so itself. The strip with
+--- the time tells of a flight that is under way.
+---@param state GFGuideState
+---@return GFNode|nil
+local function rideOf(state)
+    if state.total == 0 or ns.Plain(UnitOnTaxi("player")) then
+        shownRide = nil
+        return nil
+    end
+    local ride = ns.Trip.Riding() or ns.Trip.NextRide()
+    -- While the way is searched anew, the window must not jump.
+    shownRide = ride or ns.Trip.IsSearching() and shownRide or nil
+    for _, step in ipairs(shownRide and shownRide.mode == "fly" and state.steps or {}) do
+        for _, line in ipairs(step.lines) do
+            if line.sign and line.sign.mode == "fly" and not line.isDone then
+                return nil
+            end
+        end
+    end
+    return shownRide
+end
+
 --- Everything visible as one text, to notice changes.
 ---@param state GFGuideState
 ---@param timers GFTimer[]
+---@param ride GFNode|nil
 ---@return string
-local function signatureOf(state, timers)
+local function signatureOf(state, timers, ride)
     -- Levels taken from the quests are only known a while after the login.
     local ref = Sources.GetActive()
     local info = ref and ns.DungeonIndex.Get(ref)
     local low = tostring(info and info.low)
     local parts = { state.name, tostring(state.step), tostring(state.total), low, state.problem or "", tostring(Settings.revision),
-        ns.GuideTabs.Signature(), ns.Wait.Text() or "", ns.Routes.OriginName(ref) or "" }
+        ns.GuideTabs.Signature(), ns.Wait.Text() or "", ns.Routes.OriginName(ref) or "",
+        ride and ride.title .. (ride.from or "") or "" }
     for _, timer in ipairs(timers) do
         parts[#parts + 1] = "@" .. timer.text
     end
@@ -389,7 +416,8 @@ function StepWindow.Read(isBrief)
         flight.icon = "flight"
         table.insert(timers, 1, flight)
     end
-    local signature = signatureOf(state, timers)
+    local ride = rideOf(state)
+    local signature = signatureOf(state, timers, ride)
     if signature ~= StepWindow.signature then
         isBrief = false
         StepWindow.signature = signature
@@ -397,7 +425,7 @@ function StepWindow.Read(isBrief)
         if isSmall then
             StepWindow.DrawSmall(state)
         else
-            StepWindow.Draw(state, timers)
+            StepWindow.Draw(state, timers, ride)
             StepWindow.ShowProgress(state, isNewStep)
         end
         -- Only with a guide: the edge that is held then must not be that of an empty window.
@@ -645,7 +673,8 @@ end
 
 ---@param state GFGuideState
 ---@param timers GFTimer[]
-function StepWindow.Draw(state, timers)
+---@param ride GFNode|nil  to take before anything else
+function StepWindow.Draw(state, timers, ride)
     local frame, used, ruled = StepWindow.frame, 0, 0
     local width, view = Settings.Get("trackerWidth"), Settings.Get("trackerView")
     local isUltra, hasSteps = view == "ultra", state.total > 0
@@ -736,10 +765,22 @@ function StepWindow.Draw(state, timers)
         for _, part in ipairs({ frame.placeIcon, frame.placeName, frame.placeNote }) do
             part:Hide()
         end
+        if ride then
+            add(ride.title, "body", Theme.guide.bright, Theme.SignName(ride), Theme.modes[ride.mode])
+        end
         more = StepWindow.DrawTask(add, state)
     else
         if hasSteps then
             if state.problem then
+                rule()
+            end
+            if ride then
+                top = top + GAP
+                add(ride.title, "body", Theme.guide.bright, Theme.SignName(ride), Theme.modes[ride.mode])
+                if ride.from then
+                    add(L.FLIGHT_FROM:format(ride.from), "small", Theme.guide.muted, "")
+                end
+                top = top + GAP
                 rule()
             end
             top = StepWindow.DrawPlace(state, top + PADDING - 2)

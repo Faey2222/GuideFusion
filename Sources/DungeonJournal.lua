@@ -36,6 +36,9 @@ local AREAS = {
     ["Dire Maul: East"] = 2557, ["Dire Maul: West"] = 2557, ["Dire Maul: North"] = 2557,
 }
 
+-- Objectives this close to each other are one place to go to.
+local SAME_AREA_YARDS = 400
+
 ---@return table|nil
 local function getJournal()
     local journal = rawget(_G, "ForeverDungeonJournal_NS")
@@ -117,6 +120,54 @@ local function questInfo(id, title, only)
         count = ok and type(list) == "table" and #list or 0
     end
     return { id = id, name = QuestData.Name(id) or plainText(title) or tostring(id), objectives = count, only = only }
+end
+
+--- What the game says about the objectives of a quest, nothing if it does not know them yet.
+---@param id number
+---@return table[]
+local function progressOf(id)
+    local ask = C_QuestLog and C_QuestLog.GetQuestObjectives
+    local ok, list = pcall(ask or tostring, id)
+    return ok and type(list) == "table" and list or {}
+end
+
+--- Whether the objectives have the same numbers in the quest data and in the game. The game lists creatures and
+--- objects as they come and the items behind them, the quest data sorts them by kind.
+---@param id number
+---@param objectives GFObjectiveInfo[]
+---@return boolean
+local function hasSameOrder(id, objectives)
+    local known = #progressOf(id)
+    if known > 0 and known ~= #objectives then
+        return false
+    end
+    ---@type table<string, boolean>
+    local seen = {}
+    for _, objective in ipairs(objectives) do
+        if objective.kind == "event" or objective.kind == "kill" and (seen.object or seen.item) or objective.kind == "object" and seen.kill then
+            return #objectives == 1
+        end
+        seen[objective.kind] = true
+    end
+    return true
+end
+
+---@param place GFPlace|nil
+---@return GFPathPoint|nil
+local function pointOf(place)
+    if not (place and place.map and place.x and place.y) then
+        return nil
+    end
+    local wx, wy, instance = ns.Geo.ToWorld(place.map, place.x / 100, place.y / 100)
+    return wx and wy and { wx = wx, wy = wy, instance = instance } or nil
+end
+
+---@param a GFPlace|nil
+---@param b GFPlace|nil
+---@return number  very far if there is no direct way
+local function yardsBetween(a, b)
+    local first, second = pointOf(a), pointOf(b)
+    return first and second and ns.Journey.Distance(first, second) or math.huge
 end
 
 --- Items a stop asks for, as { number, count }.
@@ -220,6 +271,8 @@ local function translate(name, plan, facts, seen, parts)
 
     ---@type table<number, boolean>, table<number, boolean>
     local accepted, worked = {}, {}
+    ---@type table<number, table<number, boolean>>  quest -> objectives with a step of their own
+    local covered = {}
     ---@type table<number, { first: GFOwnStep[], work: GFOwnStep, last: GFOwnStep[] }>
     local runs = {}
     ---@param number number
@@ -253,6 +306,52 @@ local function translate(name, plan, facts, seen, parts)
         })
     end
 
+    --- Objectives far from each other get steps of their own, or the way would only lead to the first.
+    ---@param id number
+    ---@param title string|nil
+    ---@param objectives GFObjectiveInfo[]
+    local function workByArea(id, title, objectives)
+        ---@type { place: GFPlace|nil, step: GFOwnStep }[]
+        local areas = {}
+        local progress = facts.IsOnQuest(id) and progressOf(id) or {}
+        for i, objective in ipairs(objectives) do
+            if not (covered[id] and covered[id][i]) and not (progress[i] and progress[i].finished) then
+                local place = objective.place and objective.place.map and objective.place or nil
+                ---@type { place: GFPlace|nil, step: GFOwnStep }|nil
+                local area
+                for _, each in ipairs(areas) do
+                    if not area and (not place and not each.place or yardsBetween(place, each.place) <= SAME_AREA_YARDS) then
+                        area = each
+                    end
+                end
+                if not area then
+                    area = { place = place, step = { kind = "complete", quests = {}, place = place, more = {}, creatures = {} } }
+                    areas[#areas + 1] = area
+                elseif place then
+                    table.insert(area.step.more, place)
+                end
+                table.insert(area.step.quests, questInfo(id, title, i))
+                if place and place.isNpc then
+                    table.insert(area.step.creatures, place.name)
+                end
+            end
+        end
+        -- From one to the nearest next.
+        local from = list[#list] and list[#list].place
+        while #areas > 0 do
+            local best, distance = 1, math.huge
+            for i, area in ipairs(areas) do
+                local yards = yardsBetween(from, area.place)
+                if yards < distance then
+                    best, distance = i, yards
+                end
+            end
+            local area = table.remove(areas, best)
+            add(list, area.step)
+            from = area.place or from
+        end
+    end
+
     ---@param id number
     ---@param title string|nil
     local function workOutside(id, title)
@@ -261,8 +360,13 @@ local function translate(name, plan, facts, seen, parts)
             return
         end
         worked[id] = true
+        local objectives = QuestData.Objectives(id)
+        if #objectives > 1 and hasSameOrder(id, objectives) then
+            workByArea(id, title, objectives)
+            return
+        end
         local step = { kind = "complete", quests = { info }, more = {}, creatures = {} }
-        for _, objective in ipairs(QuestData.Objectives(id)) do
+        for _, objective in ipairs(objectives) do
             local place = objective.place
             if place and place.map then
                 if step.place then
@@ -325,6 +429,16 @@ local function translate(name, plan, facts, seen, parts)
             add(list, { kind = "accept", quests = { questInfo(id, stop.title) }, place = place,
                 note = item and L.OWN_USE:format(tostring(item[2])) or note })
         elseif tonumber(what) then
+            local objectives = QuestData.Objectives(id)
+            for i, objective in ipairs(hasSameOrder(id, objectives) and objectives or {}) do
+                if objective.item == tonumber(what) then
+                    covered[id] = covered[id] or {}
+                    covered[id][i] = true
+                    add(list, { kind = "complete", quests = { questInfo(id, stop.title, i) }, place = place, note = note,
+                        creatures = { objective.place and objective.place.isNpc and objective.place.name or nil } })
+                    return
+                end
+            end
             add(list, { kind = "collect", quests = {}, items = itemsOf(about, tonumber(what)), place = place, note = note })
         else
             worked[id] = true
