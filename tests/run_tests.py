@@ -310,6 +310,11 @@ def test_polestar(rxp: Path, title: str, player: str, faction: str, guides: list
     lua.execute("PSNS.Nav = { RegisterModule = function(module) PSNS.Nav.tick = module end, HandedOff = function() return false end }")
     load_file(lua, rxp.parent / "Polestar/Nav/Alerts.lua", "Polestar", "PSNS")
     lua.execute("SlashCmdList = { POLESTAR = PSNS.RunCommand }")
+    def load_menu(on_login):
+        lua.globals().ON_LOGIN = on_login
+        lua.execute("PSNS.OnLogin, PSNS.UI, PSNS.GamepadUI = ON_LOGIN, PSNS.UI or {}, PSNS.GamepadUI or function() return false end PSNS.Hook = PSNS.Hook or function(_, run) return run end")
+        load_file(lua, rxp.parent / "Polestar/UI/GameMenu.lua", "Polestar", "PSNS")
+    lua.globals().LOAD_POLESTAR_MENU = load_menu
     if not guides:
         lua.execute("LibStub = nil")
     load_guidefusion(lua)

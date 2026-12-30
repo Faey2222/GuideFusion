@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.34.1-alpha
+
+- The mark on the flight map is a filled badge with a bright rim now and stands out clearly.
+- The menu that Esc opens has a button for GuideFusion. The one of Polestar is hidden there while GuideFusion leads.
+
 ## 0.34.0-alpha
 
 - The step window says which flight, ship or tram comes next on the way to a step, like the arrow does, and where the

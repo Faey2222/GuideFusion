@@ -968,12 +968,14 @@ local function isGroupCovered()
 end
 
 -- Its settings that answer differently meanwhile. It writes the progress of quests into the chat of the group, which
--- the group window shows as well, and does so for everybody who has it.
+-- the group window shows as well, and does so for everybody who has it. Its button in the menu of Esc makes room for
+-- the one of GuideFusion.
 ---@type table<string, fun(): boolean|nil>  nil: as the player has set it
 local ANSWERS = {
     ["party.chat"] = function() return false end,
     ["party.chatLoot"] = function() return false end,
     ["party.chatHideOthers"] = function() return isGroupCovered() or nil end,
+    ["ui.gameMenuButton"] = function() return false end,
 }
 
 local function guardChat()

@@ -325,6 +325,30 @@ do
         GF.Party.members = { { hasAddon = true } } assert(star.Get("party.chatHideOthers") == true) GF.Party.members = members
         P.SetVisible(true, false, false, false, false) assert(not star.Get("party.chatHideOthers")) P.SetVisible(false, false, false, false, false)
     end
+    -- the menu of Esc: the button of Polestar, with its real code, makes room for the one of GuideFusion
+    do
+        local texts, hooks, layout = { "Options", "Shop", "AddOns" }, {}, {}
+        local hook, hide, store, options = hooksecurefunc, HideUIPanel, BLIZZARD_STORE, GAMEMENU_OPTIONS
+        BLIZZARD_STORE, GAMEMENU_OPTIONS = "Shop", "Options"
+        hooksecurefunc = function(_, name, run) if name == "InitButtons" then hooks[#hooks + 1] = run end end
+        GameMenuFrame = CreateFrame("Frame", nil, UIParent) GameMenuFrame.InitButtons = function() end
+        for i, text in ipairs(texts) do
+            local b = CreateFrame("Button", nil, GameMenuFrame) b.GetText = function() return text end b.layoutIndex = i b:SetSize(200, 36) layout[b] = true
+        end
+        GameMenuFrame.buttonPool = { EnumerateActive = function() return pairs(layout) end }
+        local login LOAD_POLESTAR_MENU(function(run) login = run end) login() GF.GameMenu.Create() assert(#hooks == 2)
+        local function openMenu() for _, run in ipairs(hooks) do run(GameMenuFrame) end end
+        openMenu() local mine, its = GF.GameMenu.button, star.UI.GameMenu
+        assert(mine:IsShown() and mine.layoutIndex > 2 and mine.layoutIndex < 3 and mine:GetWidth() == 200 and not its.Button(), "wrong buttons in the menu")
+        local closed, window = 0, GF.MainWindow HideUIPanel = function(f) assert(f == GameMenuFrame) closed = closed + 1 end
+        local wasShown = window.frame and window.frame:IsShown() if wasShown then window:Toggle() end
+        mine.scripts.OnClick(mine) assert(closed == 1 and window.frame:IsShown()) if not wasShown then window:Toggle() end
+        -- GuideFusion steps back: Polestar has its button again, and goes the next time
+        P.SetVisible(true, false, false, false, false) openMenu() assert(its.Button() and its.Button():IsShown())
+        P.SetVisible(false, false, false, false, false) openMenu() assert(not its.Button():IsShown() and mine:IsShown())
+        for b in pairs(layout) do b.layoutIndex = nil end openMenu() assert(not mine:IsShown())
+        hooksecurefunc, HideUIPanel, BLIZZARD_STORE, GAMEMENU_OPTIONS, GameMenuFrame = hook, hide, store, options, nil
+    end
     -- its banner before a ship or the tram arrives, with the real check
     local shown, ns, nav = 0, star.GuideShown, star.Nav
     local notice, banner = nav.alerts.ShowNotice, nav.alerts.ShowBanner

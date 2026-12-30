@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.34.0, alpha.**
+**Status: prototype 0.34.1, alpha.**
 
 ## Install
 
@@ -26,8 +26,8 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 
 ## Use
 
-- `/gf`, the button at the minimap or a key binding (category AddOns) opens the window. A right click
-  on the button opens the guides, dragging moves it.
+- `/gf`, the button at the minimap, the one in the menu of Esc or a key binding (category AddOns) opens the window.
+  A right click on the button at the minimap opens the guides, dragging moves it.
 - Size: drag the lower right corner or turn the mouse wheel with Ctrl held, right-click the corner for the
   original size. The button beside the gear hides the left column.
 - While you quest, the window follows your current step, and minimap and world map show the way to

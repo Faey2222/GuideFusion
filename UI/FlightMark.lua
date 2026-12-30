@@ -9,8 +9,12 @@ local FlightMark = {}
 ns.FlightMark = FlightMark
 
 local LOOK_SECONDS = 0.2
-local SIZE, GLOW, LABEL_GAP = 30, 58, 4
-local PULSE_SECONDS, PULSE_FROM, PULSE_TO = 0.8, 0.9, 0.3
+-- A filled badge from the outside in: dark edge, bright rim, ground and sign. A bare ring was lost on the map.
+local SIZE, RIM, GROUND, SIGN = 42, 38, 31, 23
+local GLOW, LABEL_GAP = 96, 5
+local PULSE_SECONDS, PULSE_FROM, PULSE_TO = 0.8, 1, 0.45
+-- A ring that runs outwards again and again.
+local WAVE_SECONDS, WAVE_SCALE = 1.4, 2.2
 
 ---@type table|nil  runs while the map is open
 local ticker
@@ -34,6 +38,34 @@ local function buttonOf(slot)
     return nil
 end
 
+--- Lets the glow breathe and a ring run outwards, which catches the eye on a full map.
+---@param glow table
+---@param wave table
+local function animate(glow, wave)
+    local pulse = glow:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local breath = pulse:CreateAnimation("Alpha")
+    breath:SetFromAlpha(PULSE_FROM)
+    breath:SetToAlpha(PULSE_TO)
+    breath:SetDuration(PULSE_SECONDS)
+    pulse:Play()
+    local spread = wave:CreateAnimationGroup()
+    spread:SetLooping("REPEAT")
+    local grow = spread:CreateAnimation("Scale")
+    if grow.SetScaleFrom then
+        grow:SetScaleFrom(1, 1)
+        grow:SetScaleTo(WAVE_SCALE, WAVE_SCALE)
+    else
+        grow:SetScale(WAVE_SCALE, WAVE_SCALE)
+    end
+    grow:SetDuration(WAVE_SECONDS)
+    local fade = spread:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetDuration(WAVE_SECONDS)
+    spread:Play()
+end
+
 local function create()
     local color = Theme.modes.fly
     local frame = CreateFrame("Frame", nil, UIParent)
@@ -43,8 +75,23 @@ local function create()
     local glow = Theme.Texture(frame, "BACKGROUND", Theme.Media("glow"), color)
     glow:SetSize(GLOW, GLOW)
     glow:SetPoint("CENTER")
-    local ring = Theme.Texture(frame, "OVERLAY", Theme.Media("ring"), color)
-    ring:SetAllPoints()
+    local wave = Theme.Texture(frame, "BORDER", Theme.Media("ring"), Theme.colors.bright)
+    wave:SetSize(SIZE, SIZE)
+    wave:SetPoint("CENTER")
+    ---@param size number
+    ---@param media string
+    ---@param tint GFColor
+    ---@param level number
+    local function layer(size, media, tint, level)
+        local texture = Theme.Texture(frame, "OVERLAY", Theme.Media(media), tint)
+        texture:SetDrawLayer("OVERLAY", level)
+        texture:SetSize(size, size)
+        texture:SetPoint("CENTER")
+    end
+    layer(SIZE, "disc", Theme.colors.sunken, 1)
+    layer(RIM, "disc", Theme.colors.bright, 2)
+    layer(GROUND, "disc", color, 3)
+    layer(SIGN, "flight", Theme.colors.sunken, 4)
     frame.label = Theme.Text(frame, "heading", Theme.colors.bright)
     frame.label:SetPoint("BOTTOM", frame, "TOP", 0, LABEL_GAP)
     -- The map is light parchment, so the name needs a ground of its own.
@@ -53,13 +100,7 @@ local function create()
     ground:SetPoint("TOPLEFT", frame.label, "TOPLEFT", -6, 3)
     ground:SetPoint("BOTTOMRIGHT", frame.label, "BOTTOMRIGHT", 6, -3)
     if glow.CreateAnimationGroup and ns.Settings.Get("motion") then
-        local pulse = glow:CreateAnimationGroup()
-        pulse:SetLooping("BOUNCE")
-        local fade = pulse:CreateAnimation("Alpha")
-        fade:SetFromAlpha(PULSE_FROM)
-        fade:SetToAlpha(PULSE_TO)
-        fade:SetDuration(PULSE_SECONDS)
-        pulse:Play()
+        animate(glow, wave)
     end
     frame:Hide()
     return frame
