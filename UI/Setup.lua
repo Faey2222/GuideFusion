@@ -581,11 +581,15 @@ function Setup.Open()
     Setup.frame:SetShown(not Setup.isAside)
 end
 
+-- Stored once the setup was finished or closed. 0.35.0 stored "done" also for those who never saw it.
+---@type string
+local SEEN = "seen"
+
 --- Closes the setup, which then does not come by itself any more.
 --- An addon switched on before that loads with the next start of the interface.
 ---@param isDone boolean  to its end, otherwise skipped or closed
 function Setup.Finish(isDone)
-    GuideFusionDB.setup = "done"
+    GuideFusionDB.setup = SEEN
     Setup.frame:Hide()
     if isDone and Setup.needsReload then
         ReloadUI()
@@ -596,15 +600,10 @@ function Setup.Finish(isDone)
     end
 end
 
---- Who has used GuideFusion before does not need the setup, but finds it in the settings.
----@param isNew boolean  nothing was stored
-function Setup.OnLoaded(isNew)
-    GuideFusionDB.setup = GuideFusionDB.setup or (isNew and "open" or "done")
-end
-
+--- Everyone sees it once, also who has used GuideFusion before.
 ---@return boolean
 function Setup.IsWanted()
-    return GuideFusionDB.setup == "open"
+    return GuideFusionDB.setup ~= SEEN
 end
 
 local function openWhenCalm()

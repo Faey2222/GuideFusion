@@ -81,7 +81,6 @@ loader:SetScript("OnEvent", function(self, event, name)
     end
     self:UnregisterEvent("ADDON_LOADED")
     GuideFusionDB = GuideFusionDB or {}
-    ns.Setup.OnLoaded(next(GuideFusionDB) == nil)
     for _, source in ipairs(ns.Sources.list) do
         source.OnGuideChanged(function()
             ns.Sources.Notice(source)

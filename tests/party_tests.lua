@@ -525,8 +525,8 @@ do
     states.Polestar_Guides = nil assert(U.StateOf(U.ADDONS[3]) == "missing") states.Polestar_Guides = "DISABLED"
     states.QuestieDB = "INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[1]) == "blocked") states.QuestieDB = "on"
 
-    GuideFusionDB.setup = nil U.OnLoaded(false) assert(not U.IsWanted())
-    GuideFusionDB.setup = nil U.OnLoaded(true) assert(U.IsWanted())
+    -- once for everyone, also after an update from 0.35.0
+    GuideFusionDB.setup = "done" assert(U.IsWanted()) GuideFusionDB.setup = nil assert(U.IsWanted())
     MOCK_COMBAT = true U.OnLogin() table.remove(TIMERS)() assert(not (U.frame and U.frame:IsShown()), "in the way of a fight")
     MOCK_COMBAT = false RunTimers() assert(U.frame and U.frame:IsShown() and U.page == 1)
     assert(not U.frame.back:IsShown() and U.frame.skip:IsShown())

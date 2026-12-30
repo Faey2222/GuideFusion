@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.35.1
+
+- The setup opens once for everyone, also for those who have used GuideFusion before. It shows your present choices and
+  changes only what you click. Finish or close it, and it does not come back by itself.
+
 ## 0.35.0
 
 - After the first installation a setup leads through five short pages: the addons that belong to GuideFusion, step window,
