@@ -256,6 +256,15 @@ do
     star.PlaySound(1) star.PlaySoundFile("a") assert(played == 2, "Polestar plays sounds in another way")
     P.SetVisible(false, false, false, false, false)
     assert(star.PlaySound(1) == false and star.PlaySoundFile("a") == false and played == 2) PlaySound, PlaySoundFile = sound, file
+    -- what it says about its guide stays out of the chat, everything else is still told by its real functions
+    local lines, chat = 0, DEFAULT_CHAT_FRAME DEFAULT_CHAT_FRAME = { AddMessage = function() lines = lines + 1 end }
+    local function from(file, name) loadstring("Polestar." .. name .. "('text') return 1", "@Interface/AddOns/Polestar/" .. file)() local n = lines lines = 0 return n end
+    for _, case in ipairs({ { "UI/GuideFrameBanner.lua", "Print" }, { "Core/Engine.lua", "Print" }, { "Core/Automation.lua", "Notice" }, { "QoL/Rewards.lua", "Notice" } }) do
+        assert(from(case[1], case[2]) == 0, case[1] .. " still talks")
+        P.SetVisible(true, false, false, false, false) assert(from(case[1], case[2]) == 1, case[1]) P.SetVisible(false, false, false, false, false)
+    end
+    assert(from("Core/Closes.lua", "Print") == 1 and from("QoL/Vendor.lua", "Notice") == 1 and from("Core/Init.lua", "Print") == 1)
+    DEFAULT_CHAT_FRAME = chat
     -- its banner before a ship or the tram arrives, with the real check
     local shown, ns, nav = 0, star.GuideShown, star.Nav
     local notice, banner = nav.alerts.ShowNotice, nav.alerts.ShowBanner

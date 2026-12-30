@@ -383,6 +383,21 @@ SW.Read()
 -- RestedXP's window is stowed, never hidden, even without the own one
 local home = RXPNS.RXPFrame:GetParent()
 assert(home ~= UIParent and RXPNS.RXPFrame:IsShown() and RXPNS.arrowFrame:GetParent() ~= UIParent)
+-- RestedXP keeps quiet meanwhile, and gets the player's own settings back before it saves them
+do
+    local P = RXPNS.settings.profile
+    P.soundOnFind, P.notifyOnTargetUpdates, P.enableFlyStepAnnouncements, P.enableDrowningWarningSound = 3175, true, true, true
+    SW.TidyUp() SW.TidyUp()
+    assert(P.soundOnFind == "none" and P.notifyOnTargetUpdates == false and P.enableFlyStepAnnouncements == false)
+    assert(P.enableDrowningWarningSound == true and P.enableCompleteStepAnnouncements == false)
+    P.soundOnFind = 8959 SW.TidyUp() assert(P.soundOnFind == "none", "a sound chosen meanwhile is heard")
+    for _, frame in ipairs(ALL_FRAMES) do
+        if frame.scripts.OnEvent then pcall(frame.scripts.OnEvent, frame, "PLAYER_LOGOUT") end
+    end
+    assert(P.soundOnFind == 8959 and P.notifyOnTargetUpdates == true and P.enableFlyStepAnnouncements == true)
+    assert(P.enableCompleteStepAnnouncements == nil and P.enableCollectStepAnnouncements == nil)
+    SW.TidyUp() assert(P.soundOnFind == "none")
+end
 S.Set("tracker", false) assert(RXPNS.RXPFrame:GetParent() ~= UIParent and not SW.frame:IsShown())
 -- the same goes for its group window and its button at the world map, even if RestedXP uses the frame again
 do

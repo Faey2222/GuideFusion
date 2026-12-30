@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.33.1-alpha
+
+- Polestar no longer writes in the chat that a guide or a level is finished, which reward is best or what its guide
+  skips. Replies to its commands, warnings and messages about money, bags and invitations stay.
+- RestedXP is quiet too: no lines about its target macro, no sound for units it found and no messages to the party about
+  finished steps and flights. Its warning about drowning stays, and your settings in RestedXP are not changed for good.
+
 ## 0.33.0-alpha
 
 - Leveling guides of Polestar can be optimized like those of RestedXP, also without RestedXP installed: with everything

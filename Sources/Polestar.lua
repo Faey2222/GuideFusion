@@ -931,6 +931,33 @@ local function guardAlerts()
 end
 guardAlerts()
 
+-- What it says in the chat about its guide: a guide or a quest is finished, a step was skipped, which reward is best.
+-- Told apart by the file it comes from. Replies to commands, warnings and what it did with money, bags or invitations stay.
+---@type table<string, string[]>
+local CHATTER = {
+    Print = { "/Core/Engine.lua", "/UI/GuideFrame", "/Nav/Transit.lua" },
+    Notice = { "/Core/Automation.lua", "/QoL/Rewards.lua", "/QoL/XP.lua", "/QoL/Flight.lua" },
+}
+
+local function guardChat()
+    local addon = getAddon()
+    for name, files in pairs(CHATTER) do
+        local say = addon and addon[name]
+        if addon and type(say) == "function" and debugstack then
+            addon[name] = function(...)
+                local caller = isSilent and debugstack(2, 1, 0):gsub("\\", "/") or ""
+                for _, file in ipairs(files) do
+                    if caller:find("/Polestar" .. file, 1, true) then
+                        return
+                    end
+                end
+                say(...)
+            end
+        end
+    end
+end
+guardChat()
+
 --- Only what doubles GuideFusion goes away: search, group finder and everything else stay.
 function Polestar.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible, areWorldPinsVisible, areMinimapPinsVisible)
     if not getAddon() then

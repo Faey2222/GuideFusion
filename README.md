@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: prototype 0.33.0, alpha.**
+**Status: prototype 0.33.1, alpha.**
 
 ## Install
 
@@ -138,7 +138,9 @@ and copying to another account, not a determined attacker.
   steps after the current goal show a bow instead. After a `/reload` in the air the course is unknown.
 - The step window hides the guide windows of RestedXP and Polestar by moving them to an invisible place. Polestar's
   search and group finder stay, its flight timer, its mark on the flight map, its
-  alerts before ships and trams arrive and all its sounds go.
+  alerts before ships and trams arrive, all its sounds and
+  what it says about its guide in the chat go. RestedXP's lines about its target macro, its sound for units it found and
+  its messages to the party about steps are off as well; its own settings are put back when you log out.
 - The buttons show what RestedXP offers, and like there they cannot change during combat.
 - Without RestedXP, the buttons lead to the people and enemies of the step and offer items that a quest gave you.
   Flight paths count as known once a flight map was open, and flight times are worked out from the length of the course.

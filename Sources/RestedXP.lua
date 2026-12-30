@@ -892,11 +892,62 @@ local function showPins(rxp, areWorldPinsVisible, areMinimapPinsVisible)
     end
 end
 
+-- What RestedXP says about its guide, as its own switches name it: the chat lines about its target macro, the sound for
+-- a unit it found, and what it tells the party about steps. Its warning about drowning and replies to commands stay.
+local QUIET = {
+    notifyOnTargetUpdates = false,
+    soundOnFind = "none",
+    enableFlyStepAnnouncements = false,
+    enableCompleteStepAnnouncements = false,
+    enableCollectStepAnnouncements = false,
+}
+---@type table<table, table<string, any>> What the player chose, by profile.
+local chosenSounds = {}
+
+---@param rxp table
+---@param isAudible boolean
+local function setAudible(rxp, isAudible)
+    local profile = rxp.settings and rxp.settings.profile
+    if type(profile) ~= "table" then
+        return
+    end
+    if isAudible then
+        for owner, chosen in pairs(chosenSounds) do
+            for key, quiet in pairs(QUIET) do
+                -- Anything else was changed by the player in the meantime.
+                if owner[key] == quiet then
+                    owner[key] = chosen[key]
+                end
+            end
+        end
+        chosenSounds = {}
+        return
+    end
+    local chosen = chosenSounds[profile] or {}
+    for key, quiet in pairs(QUIET) do
+        if not chosenSounds[profile] or profile[key] ~= quiet then
+            chosen[key], profile[key] = profile[key], quiet
+        end
+    end
+    chosenSounds[profile] = chosen
+end
+
+-- RestedXP saves these switches. It gets the player's own back before that, so nothing stays changed without GuideFusion.
+local logout = CreateFrame("Frame")
+logout:RegisterEvent("PLAYER_LOGOUT")
+logout:SetScript("OnEvent", function()
+    local rxp = _G.RXP
+    if type(rxp) == "table" then
+        setAudible(rxp, true)
+    end
+end)
+
 function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible, areWorldPinsVisible, areMinimapPinsVisible)
     local rxp = getRXP()
     if not rxp or rxp.isOwn then
         return
     end
+    setAudible(rxp, isWindowVisible)
     stow(rxp.RXPFrame, isWindowVisible)
     stow(rxp.arrowFrame, isArrowVisible)
     showPins(rxp, areWorldPinsVisible, areMinimapPinsVisible)
