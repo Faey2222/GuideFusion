@@ -857,7 +857,13 @@ local homes = {}
 ---@param frame Frame|table|nil
 ---@param isVisible boolean
 local function stow(frame, isVisible)
-    if type(frame) ~= "table" or not frame.SetParent or (homes[frame] == nil) == isVisible then
+    if type(frame) ~= "table" or not frame.SetParent then
+        return
+    end
+    if homes[frame] and frame:GetParent() ~= closet then
+        homes[frame] = nil -- RestedXP took it out itself, for example to use it again for a new group
+    end
+    if (homes[frame] == nil) == isVisible then
         return
     end
     if InCombatLockdown() and frame.IsProtected and frame:IsProtected() then
@@ -938,6 +944,8 @@ function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
     local items, targets = rxp.activeItemWindow, rxp.targeting and rxp.targeting.activeTargetWindow
     stow(items and items.frame, areButtonsVisible)
     stow(targets and targets.frame, areButtonsVisible)
+    -- The button beside the world map that clears the quest log.
+    stow(rxp.orphans and rxp.orphans.button, isWindowVisible)
     -- The second generation of RestedXP's window, if the player chose it.
     local second = rxp.v2
     if second and type(second.GetGuideWindowAnchorFrame) == "function" then
@@ -945,6 +953,11 @@ function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
         stow(ok and window or nil, isWindowVisible)
         local steps = _G["RXPActiveStepsFrame" .. UnitName("player")]
         stow(steps and steps.frame, isWindowVisible)
+    end
+    -- The steps of the group. The window comes and goes with it.
+    local group = second and second.state and second.state.activePartyStepFrame
+    if group then
+        stow(group.frame, isWindowVisible)
     end
 end
 

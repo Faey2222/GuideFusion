@@ -608,6 +608,29 @@ def save_logo() -> None:
         ground.save(MEDIA / f"{name}.tga")
 
 
+DISC = (18, 18, 40, 255)
+# Around the book and the gem above it in guidefusion-symbol.png.
+BOOK = ((400, 200), (445, 285), (590, 240), (638, 290), (638, 526), (520, 510), (400, 594),
+        (280, 510), (155, 526), (155, 290), (205, 240), (355, 285))
+
+
+def save_round_emblem() -> None:
+    """The book of the emblem on a dark disc, for the round border at the minimap."""
+    symbol = Image.open(Path(__file__).with_name("guidefusion-symbol.png")).convert("RGBA")
+    middle, reach = (400, 400), 322
+    # Only the book: the emblem's own ring would double the border.
+    book = Image.new("L", symbol.size)
+    ImageDraw.Draw(book).polygon(BOOK, fill=255)
+    disc = Image.new("RGBA", symbol.size, DISC)
+    disc.paste(symbol, (0, 0), ImageChops.darker(symbol.getchannel("A"), book.filter(ImageFilter.GaussianBlur(5))))
+    disc = disc.crop((middle[0] - reach, middle[1] - reach, middle[0] + reach, middle[1] + reach))
+    edge = Image.new("L", disc.size)
+    ImageDraw.Draw(edge).ellipse((2, 2, disc.width - 3, disc.height - 3), fill=255)
+    disc = disc.resize((64, 64), Image.Resampling.LANCZOS)
+    disc.putalpha(edge.resize((64, 64), Image.Resampling.LANCZOS))
+    disc.save(MEDIA / "emblem-round.tga")
+
+
 def main() -> None:
     MEDIA.mkdir(exist_ok=True)
     for name, (painter, size) in ICONS.items():
@@ -635,6 +658,7 @@ def main() -> None:
     save("fade", field(128, 8, lambda x, y: ((1 - x) / 2) ** 1.4))
     save("rise", gradient(8, 128, lambda t: t * t * (3 - 2 * t)))
     save_logo()
+    save_round_emblem()
     shadow = Image.new("L", (64, 64))
     ImageDraw.Draw(shadow).rectangle((16, 16, 47, 47), fill=255)
     save("shadow", shadow.filter(ImageFilter.GaussianBlur(5)))

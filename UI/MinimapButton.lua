@@ -8,7 +8,11 @@ local L, Theme, Settings = ns.L, ns.Theme, ns.Settings
 local MinimapButton = {}
 ns.MinimapButton = MinimapButton
 
-local SIZE, OUTSIDE = 32, 6
+local SIZE, OUTSIDE = 31, 5
+-- The game's own round border. Its picture differs between the clients, the newer one is centered.
+local BORDER = "Interface\\Minimap\\MiniMap-TrackingBorder"
+local LIGHT = "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight"
+local DISC_SIZE = 24
 local DEFAULT_ANGLE = 215 -- degrees, counterclockwise from the right
 
 local function place()
@@ -48,9 +52,19 @@ function MinimapButton.Create()
     button:SetSize(SIZE, SIZE)
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
-    button.icon = Theme.Texture(button, "ARTWORK", Theme.Media("emblem"), Theme.colors.bright)
-    button.icon:SetAllPoints()
-    button.light = Theme.Texture(button, "HIGHLIGHT", Theme.Media("glow"), Theme.colors.accent)
+    button.icon = Theme.Texture(button, "ARTWORK", Theme.Media("emblem-round"), Theme.colors.bright)
+    button.border = Theme.Texture(button, "OVERLAY", BORDER, Theme.colors.bright)
+    button.border:SetPoint("TOPLEFT")
+    if AddonCompartmentFrame then
+        button.icon:SetSize(DISC_SIZE, DISC_SIZE)
+        button.icon:SetPoint("CENTER")
+        button.border:SetSize(50, 50)
+    else
+        button.icon:SetSize(DISC_SIZE - 2, DISC_SIZE - 2)
+        button.icon:SetPoint("CENTER", button, "TOPLEFT", 17, -15)
+        button.border:SetSize(53, 53)
+    end
+    button.light = Theme.Texture(button, "HIGHLIGHT", LIGHT, Theme.colors.bright)
     button.light:SetAllPoints()
     button.light:SetBlendMode("ADD")
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")

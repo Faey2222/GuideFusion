@@ -348,6 +348,17 @@ local home = RXPNS.RXPFrame:GetParent()
 assert(home ~= UIParent and RXPNS.RXPFrame:IsShown() and RXPNS.arrowFrame:GetParent() ~= UIParent)
 S.Set("otherWindow", true) assert(RXPNS.RXPFrame:GetParent() == UIParent and RXPNS.arrowFrame:GetParent() ~= UIParent)
 S.Set("otherWindow", false) S.Set("tracker", false) assert(RXPNS.RXPFrame:GetParent() == UIParent and not SW.frame:IsShown())
+-- the same goes for its group window and its button at the world map, even if RestedXP uses the frame again
+do
+    local group, button, oldSecond, oldOrphans = CreateFrame("Frame", nil, UIParent), CreateFrame("Button", nil, UIParent), RXPNS.v2, RXPNS.orphans
+    RXPNS.v2, RXPNS.orphans = { state = { activePartyStepFrame = { frame = group } } }, { button = button }
+    S.Set("tracker", true) assert(group:GetParent() ~= UIParent and button:GetParent() ~= UIParent and group:IsShown())
+    RXPNS.v2.state.activePartyStepFrame = nil group:SetParent(UIParent) SW.TidyUp() assert(group:GetParent() == UIParent)
+    RXPNS.v2.state.activePartyStepFrame = { frame = group } SW.TidyUp() assert(group:GetParent() ~= UIParent, "comes back with the next group")
+    S.Set("otherWindow", true) assert(group:GetParent() == UIParent and button:GetParent() == UIParent)
+    S.Set("otherWindow", false) S.Set("tracker", false) assert(group:GetParent() == UIParent and button:GetParent() == UIParent)
+    RXPNS.v2, RXPNS.orphans = oldSecond, oldOrphans
+end
 -- RestedXP's arrow takes the place of ours, even if RestedXP was told to hide it
 do
     local A, settings = GF.Arrow, RXPNS.settings
@@ -911,7 +922,7 @@ for _, page in ipairs(S.PAGES) do for _, group in ipairs(page.groups) do for _, 
 end end end
 -- button at the minimap
 local MB = GF.MinimapButton MB.Create()
-assert(MB.frame:IsShown() and MB.frame.icon.file:find("emblem"))
+assert(MB.frame:IsShown() and MB.frame.icon.file:find("emblem%-round") and MB.frame.border:IsShown())
 MOCK_X, MOCK_Y = 100, 300 MB.frame.scripts.OnDragStart() MB.frame.scripts.OnUpdate() MB.frame.scripts.OnDragStop()
 assert(math.abs(GuideFusionDB.minimapAngle - 90) < 0.01 and MB.frame.scripts.OnUpdate == nil)
 S.Set("minimapButton", false) assert(not MB.frame:IsShown()) S.Set("minimapButton", true) MOCK_X, MOCK_Y = 0, 0

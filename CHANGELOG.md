@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.31.3-alpha
+
+- The button at the minimap is round and has the game's border, like the others there.
+- RestedXP's group window and its quest cleanup button at the world map are hidden along with its window.
+  "Keep RestedXP's window" brings all of them back.
+- After this update the game has to be restarted once, a /reload is not enough.
+
 ## 0.31.2-alpha
 
 - "Minimize" is now called "Pause" and also hides the route on the minimap. The world map still shows it.
