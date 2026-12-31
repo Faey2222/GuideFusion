@@ -15,7 +15,9 @@ ns.SettingsPage = Page
 -- The way back to the original state stands above the page, in line with its title.
 local PADDING, TITLE_OFFSET = 16, 44
 -- Settings of a group share a card.
-local ROW_HEIGHT, HEADING_HEIGHT, CARD_GAP = 40, 24, 6
+local ROW_HEIGHT, HEADING_HEIGHT, CARD_GAP = 48, 24, 16
+local DENSE_ROW_HEIGHT = 40 -- in the setup, which has less room
+local PAGE_TAB_HEIGHT, PAGE_TAB_PADDING, PAGE_TAB_GAP = 30, 12, 14
 local DISABLED_ALPHA = 0.4
 local SLIDER_WIDTH, VALUE_WIDTH = 190, 46
 local SWITCH_WIDTH, SWITCH_HEIGHT, SWATCH = 38, 38, 20
@@ -324,8 +326,9 @@ end
 ---@param width number
 ---@param top number
 ---@param refreshers fun()[]
+---@param rowHeight number
 ---@return number height
-local function addRow(card, item, width, top, refreshers)
+local function addRow(card, item, width, top, refreshers, rowHeight)
     local row = CreateFrame("Frame", nil, card)
     row:SetPoint("TOPLEFT", 0, -top)
     if top > 0 then
@@ -334,19 +337,19 @@ local function addRow(card, item, width, top, refreshers)
         rule:SetPoint("TOPLEFT", PADDING, -top)
     end
     local label = Theme.Text(row, "body", Theme.colors.text)
-    label:SetPoint("LEFT", row, "TOPLEFT", PADDING, 8 - ROW_HEIGHT / 2)
+    label:SetPoint("LEFT", row, "TOPLEFT", PADDING, 8 - rowHeight / 2)
     label:SetText(L["SET_" .. item.key])
     local hint = Theme.Text(row, "small", Theme.colors.muted)
     hint:SetText(L["SET_" .. item.key .. "_HINT"])
     local line = hint:GetStringHeight()
-    hint:SetPoint("TOPLEFT", PADDING, line / 2 - 9 - ROW_HEIGHT / 2)
+    hint:SetPoint("TOPLEFT", PADDING, line / 2 - 9 - rowHeight / 2)
     local refresh, taken = CONTROLS[item.kind](row, item)
     refreshers[#refreshers + 1] = refresh
     -- What does not fit beside the control goes on in the next line, and the row grows with it.
     hint:SetWordWrap(true)
     hint:SetJustifyH("LEFT")
     hint:SetWidth(width - PADDING * 2 - taken - CONTROL_GAP)
-    local height = ROW_HEIGHT + math.ceil(math.max(0, hint:GetStringHeight() - line))
+    local height = rowHeight + math.ceil(math.max(0, hint:GetStringHeight() - line))
     row:SetSize(width, height)
     if item.needs then
         refreshers[#refreshers + 1] = addCover(row, item)
@@ -359,16 +362,47 @@ end
 ---@param items GFSetting[]
 ---@param width number
 ---@param refreshers fun()[]  gets what shows the stored values
+---@param rowHeight number|nil  dense without
 ---@return Frame|table
-function Page.NewCard(parent, items, width, refreshers)
+function Page.NewCard(parent, items, width, refreshers, rowHeight)
     local card = CreateFrame("Frame", nil, parent)
     Theme.Card(card, Theme.colors.quiet)
     local height = 0
     for _, item in ipairs(items) do
-        height = height + addRow(card, item, width, height, refreshers)
+        height = height + addRow(card, item, width, height, refreshers, rowHeight or DENSE_ROW_HEIGHT)
     end
     card:SetSize(width, height)
     return card
+end
+
+---@param body Frame|table
+---@param key string
+---@param top number
+---@return number bottom
+local function addHeading(body, key, top)
+    local heading = Theme.Text(body, "small", Theme.colors.muted)
+    heading:SetPoint("LEFT", body, "TOPLEFT", 0, -top - HEADING_HEIGHT / 2 + 2)
+    heading:SetText(L["GROUP_" .. key])
+    return top + HEADING_HEIGHT
+end
+
+--- The cards of a page or of one of its tabs, below each other.
+---@param body Frame|table
+---@param groups GFSettingGroup[]
+---@param top number
+---@param refreshers fun()[]
+---@return number bottom
+function Page:AddCards(body, groups, top, refreshers)
+    for _, group in ipairs(groups) do
+        -- The name of the tab is heading enough for a single card.
+        if #groups > 1 or not body.isTab then
+            top = addHeading(body, group.key, top)
+        end
+        local card = Page.NewCard(body, group.items, self.width, refreshers, ROW_HEIGHT)
+        card:SetPoint("TOPLEFT", 0, -top)
+        top = top + card:GetHeight() + CARD_GAP
+    end
+    return top - CARD_GAP
 end
 
 ---@param definition GFSettingPage
@@ -379,33 +413,43 @@ function Page:Build(definition)
     ---@type fun()[]
     local refreshers = {}
     local top = 0
-    ---@param key string
-    local function addHeading(key)
-        local heading = Theme.Text(body, "small", Theme.colors.muted)
-        heading:SetPoint("LEFT", body, "TOPLEFT", 0, -top - HEADING_HEIGHT / 2 + 4)
-        heading:SetText(L["GROUP_" .. key])
-        top = top + HEADING_HEIGHT - 4
-    end
     if definition.key == "route" then
-        addHeading("preview")
+        top = addHeading(body, "preview", top)
         refreshers[1] = addPreview(body, self.width, top)
         top = top + PREVIEW_HEIGHT + CARD_GAP
     end
-    ---@param key string
-    ---@param items GFSetting[]
-    local function addCard(key, items)
-        addHeading(key)
-        local card = Page.NewCard(body, items, self.width, refreshers)
-        card:SetPoint("TOPLEFT", 0, -top)
-        top = top + card:GetHeight() + CARD_GAP
+    if definition.key == "others" then
+        top = addHeading(body, "states", top)
+        top = ns.Setup.AddStates(body, self.width, top, refreshers) + CARD_GAP
     end
-    for _, group in ipairs(definition.groups) do
-        local items = Settings.Shown(group)
-        if #items > 0 then
-            addCard(group.key, items)
+    body.refreshers = refreshers
+    if not definition.tabs then
+        body.needed = self:AddCards(body, definition.groups, top, refreshers)
+        return body
+    end
+    ---@type table<string, Frame|table>
+    local sheets = {}
+    ---@type GFTab[]
+    local tabs = {}
+    body.needed = 0
+    for i, tab in ipairs(definition.tabs) do
+        tabs[i] = { key = tab.key, text = L["TAB_" .. tab.key] }
+        local sheet = CreateFrame("Frame", nil, body)
+        sheet:SetAllPoints()
+        sheet.isTab, sheets[tab.key] = true, sheet
+        body.needed = math.max(body.needed, self:AddCards(sheet, tab.groups, top + PAGE_TAB_HEIGHT + PAGE_TAB_GAP, refreshers))
+    end
+    ---@param key string
+    local function open(key)
+        body.tabs.Select(key)
+        for sheetKey, sheet in pairs(sheets) do
+            sheet:SetShown(sheetKey == key)
         end
     end
-    body.refreshers, body.needed = refreshers, top - CARD_GAP
+    body.tabs = Theme.Tabs(body, PAGE_TAB_HEIGHT, PAGE_TAB_PADDING, tabs, open)
+    body.tabs.frame:SetPoint("TOPLEFT", -PAGE_TAB_PADDING, -top)
+    body.sheets = sheets
+    open(tabs[1].key)
     return body
 end
 

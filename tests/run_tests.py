@@ -233,6 +233,27 @@ def load_guidefusion(lua: Any) -> None:
             load_file(lua, ROOT / line.strip().replace("\\", "/"), "GuideFusion", "GF")
 
 
+def test_release_notes() -> None:
+    """Every version of the changelog has its place on the page "What's new", in both languages."""
+    root = Path(__file__).resolve().parent.parent
+    logged = [line[3:].removesuffix("-alpha") for line in (root / "CHANGELOG.md").read_text("utf-8").splitlines()
+              if line.startswith("## ")]
+    texts = {}
+    for language in ("enUS", "deDE"):
+        lua = lua51.LuaRuntime()
+        notes = lua.eval("function(source, language) GetLocale = function() return language end "
+                         "local ns = {} assert(loadstring(source))('GuideFusion', ns) return ns.ReleaseNotes end")(
+            (root / "Data" / "ReleaseNotes.lua").read_text("utf-8"), language)
+        versions = [release.version for release in notes.values()]
+        assert len(set(versions)) == len(versions), "a version twice"
+        assert set(logged) - {"Unreleased"} <= set(versions), set(logged) - set(versions)
+        assert len(versions) - len(set(logged) - {"Unreleased"}) == ("Unreleased" in logged), "notes without a changelog"
+        texts[language] = [(news.title, news.text) for release in notes.values() for kind in ("new", "changed", "fixed", "note")
+                           if release[kind] for news in release[kind].values()]
+        assert all(title and text for title, text in texts[language])
+    assert len(texts["enUS"]) == len(texts["deDE"]) and not set(t for _, t in texts["enUS"]) & set(t for _, t in texts["deDE"])
+
+
 def test_logic() -> None:
     lua = new_runtime()
     load_guidefusion(lua)
@@ -407,6 +428,7 @@ def test_globals() -> None:
 def main() -> None:
     test_imports()
     test_globals()
+    test_release_notes()
     test_logic()
     if len(sys.argv) < 2:
         return

@@ -77,10 +77,12 @@
 
 ---@class GFStepLine
 ---@field quest string|nil  name of the quest whose objective it is
+---@field questId number|nil    the same quest
 ---@field text string
 ---@field sign string|nil       kind of the line, a GFNodeKind
 ---@field icon string|nil       Media name, for lines without a sign
 ---@field isHint boolean|nil    advice, nothing to do
+---@field foes string|nil       says no more than the tasks of its step do, apart from these enemies, "" without any
 ---@field isDone boolean
 ---@field Toggle fun(isDone: boolean)|nil  without: only information
 

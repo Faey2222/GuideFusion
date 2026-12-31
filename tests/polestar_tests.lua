@@ -3,7 +3,7 @@ local P, Src, SW, S, T = GF.Polestar, GF.Sources, GF.StepWindow, GF.Settings, GF
 local E = Polestar.Engine
 GuideFusionDB, GuideFusionRoutes = {}, {}
 local hasRXP = rawget(_G, "RXP") ~= nil
-assert(P.IsAvailable() and not P.IsMismatched() and Src.HasOthers())
+assert(P.IsAvailable() and not P.IsMismatched())
 for _, f in ipairs(ALL_FRAMES) do
     if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, "ADDON_LOADED", "GuideFusion") end
 end
@@ -223,11 +223,11 @@ assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and isAway("P
 for _, name in ipairs({ "Hearth", "Item", "Target", "Travel", "Bag" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
 assert(isAway("PolestarClassToast") and isAway("PolestarMapInfo") and isAway("PolestarFlightTimer") and isAway("PolestarArcadeOffer"))
 assert(not isAway("PolestarQuestRoom") and not Polestar.Hidden() and pins["nav.goals"] == false and lines:GetAlpha() == 0)
--- its window and its arrow stay away, buttons and numbers can come back
-S.Set("otherButtons", true) S.Set("otherPins", true) SW.TidyUp()
+-- its window and its arrow stay away, buttons and numbers come back where there are no own ones
+S.Set("buttons", false) S.Set("worldRoute", false) S.Set("minimapRoute", false) SW.TidyUp()
 assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and not isAway("PolestarStepButton"))
 assert(pins["nav.goals"] == true and lines:GetAlpha() == 1)
-S.Set("otherButtons", false) S.Set("otherPins", false) SW.TidyUp()
+S.Set("buttons", true) S.Set("worldRoute", true) S.Set("minimapRoute", true) SW.TidyUp()
 
 -- who started a guide last leads, no matter in which addon
 Src.Settle()
@@ -448,7 +448,6 @@ do
     Polestar = { On = whole.On, Guides = whole.Guides, Engine = { GetGuide = E.GetGuide }, Compat = whole.Compat }
     assert(not P.IsAvailable() and P.IsMismatched() and #P.GetGuides() == 0 and not P.GetActive() and not P.GetState(1))
     assert(not P.Activate(guide)) P.SetVisible(true, true, true, true, true) SW.Read() SW.TidyUp()
-    assert(hasRXP or not S.Get("otherButtons"))
     Polestar = nil assert(not P.IsAvailable() and not P.IsMismatched())
     Polestar = whole assert(P.IsAvailable())
 end

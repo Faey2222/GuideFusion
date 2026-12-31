@@ -16,6 +16,7 @@ ns.Advisor = Advisor
 ---@field hasDungeons boolean
 ---@field done number|nil         finished quests, nil while unknown
 ---@field total number
+---@field isEnding boolean          leads no further than the character already is
 
 local MAX_CHAPTERS = 60
 
@@ -43,6 +44,8 @@ end
 local SOON = 2
 -- A guide that is all but done weighs as much as one this many levels away.
 local DONE_WEIGHT = 5
+-- At its last level a guide still suits, but one that leads on comes before it.
+local ENDING_WEIGHT = 2
 
 --- Every guide whose levels suit the character. Own routes count as well.
 ---@param refs GFGuideRef[]
@@ -56,10 +59,11 @@ local function suiting(refs, level, wish)
         if not wish or wish == "any" or (wish == "yes") == group.hasDungeons then
             for _, ref in ipairs(group.refs) do
                 local low, high, isMeasured = Adapter.Levels(ref)
-                if not ref.isSide and low and high and low <= level + SOON and (level < high or level == high and (isMeasured or low == high)) then
+                if not ref.isSide and low and high and low <= level + SOON and level <= high then
                     local done, total = Progress.Of(ref)
                     found[#found + 1] = {
                         ref = ref, low = low, high = high, hasDungeons = group.hasDungeons, done = done, total = total,
+                        isEnding = level == high and low < high and not isMeasured,
                     }
                 end
             end
@@ -96,7 +100,7 @@ function Advisor.Recommend(refs, level, wish)
     ---@return number
     local function gapOf(advice)
         local gap = advice.low > level and (advice.low - level) * 2 or level - advice.low
-        return gap + (advice.done or 0) / math.max(1, advice.total) * DONE_WEIGHT
+        return gap + (advice.isEnding and ENDING_WEIGHT or 0) + (advice.done or 0) / math.max(1, advice.total) * DONE_WEIGHT
     end
     table.sort(found, function(a, b)
         local gapA, gapB = gapOf(a), gapOf(b)

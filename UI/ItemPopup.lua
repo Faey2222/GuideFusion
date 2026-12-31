@@ -127,6 +127,9 @@ local function show(report, others)
         end
         lines[#lines + 1] = QuestData.Name(id) or tostring(id)
     end
+    if report.note then
+        lines[#lines + 1] = "\n" .. L[report.note]
+    end
     frame.reason:SetText(table.concat(lines, "\n"))
     local text = frame.name:GetStringHeight() + 6 + frame.reason:GetStringHeight()
     frame:SetHeight(PADDING * 3 + 24 + math.max(ICON, text) + frame.keep:GetHeight())

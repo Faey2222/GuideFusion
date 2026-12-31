@@ -67,7 +67,9 @@ function GroupWindow.Create()
     facets:SetPoint("TOPLEFT", 1, -1)
     facets:SetPoint("TOPRIGHT", -1, -1)
     frame.facets = facets
-    frame.growsDown = true
+    -- The edge the stored place counts from; the setting takes over once the window is filled.
+    local place = GuideFusionDB.floating and GuideFusionDB.floating.party
+    frame.growsDown, frame.growsUp, frame.docks = true, place ~= nil and place[1] == "BOTTOMLEFT", true
     Floating.Attach(frame, "party", { "RIGHT", -380, 0 })
     frame.title = Theme.Text(frame, "body", Theme.colors.bright)
     frame.title:SetPoint("LEFT", frame, "TOPLEFT", PADDING, -HEADER / 2)
@@ -255,11 +257,33 @@ local function classColor(member)
     return color and { color.r, color.g, color.b, 1 } or Theme.colors.bright
 end
 
+--- "6/8 Claws" and "8/8 Teeth", what is still open first. Each has a line of its own as long as they all fit.
+---@param member GFPartyMember
+---@return string|nil
+local function countsOf(member)
+    ---@type string[], string[]
+    local open, done = {}, {}
+    for _, count in ipairs(member.counts or {}) do
+        local order = ns.QuestData.Orders(count.quest)[count.objective]
+        if not (order and order.name) then
+            return nil
+        end
+        local isDone = count.have >= count.need
+        local list = isDone and done or open
+        list[#list + 1] = Theme.InColor(count.have .. "/" .. count.need, isDone and Theme.colors.done or Theme.colors.accent) .. " " .. order.name
+    end
+    for _, text in ipairs(done) do
+        open[#open + 1] = text
+    end
+    return #open > 0 and table.concat(open, #open <= MAX_TEXT and "\n" or ", ") or nil
+end
+
 --- How far somebody is, compared with the player.
 ---@param member GFPartyMember
 ---@return string side
 ---@return GFColor sideColor
 ---@return string|nil note
+---@return string|nil whole  what the guide says, if the note is shorter
 local function placeOf(member)
     local muted, place = Theme.colors.muted, member.place
     if not member.hasAddon then
@@ -272,10 +296,14 @@ local function placeOf(member)
         local ref = place.guide ~= "" and Adapter.RefOfPlace(place) or nil
         return L.PARTY_OTHER, muted, (ref and Theme.GuideName(ref.name, ref) .. "  ·  " or "") .. L.PARTY_STEP:format(place.step, place.total)
     end
-    local note = found.text or L.PARTY_STEP:format(place.step, place.total)
+    local note = found.brief or found.text or L.PARTY_STEP:format(place.step, place.total)
+    local whole = found.brief and found.text or nil
     local task = found.isMissing and member.goal and member.goal.tasks[1]
     note = task and Sync.TaskText(task) or note
-    if member.need and member.need > 0 then
+    local counts = countsOf(member)
+    if counts then
+        note, whole = counts, found.text
+    elseif member.need and member.need > 0 then
         note = Theme.InColor(member.have .. "/" .. member.need, Theme.colors.accent) .. "  " .. note
     elseif member.tasks > 1 then
         note = Theme.InColor(member.tasksDone .. "/" .. member.tasks, Theme.colors.accent) .. "  " .. note
@@ -283,10 +311,10 @@ local function placeOf(member)
     if found.isMissing then
         return L.PARTY_ELSEWHERE, muted, note
     elseif found.ahead == 0 then
-        return L.PARTY_SAME, Theme.colors.done, note
+        return L.PARTY_SAME, Theme.colors.done, note, whole
     end
     return (found.ahead > 0 and L.PARTY_AHEAD or L.PARTY_BEHIND):format(math.abs(found.ahead)),
-        found.ahead > 0 and Theme.colors.accent or Theme.colors.hint, note
+        found.ahead > 0 and Theme.colors.accent or Theme.colors.hint, note, whole
 end
 
 --- Experience of somebody who can still rise.
@@ -382,8 +410,11 @@ local function addDetails(lines, member, note, distance, card)
     -- A single task is what the step says anyway.
     local tasks = member.goal and member.goal.tasks or {}
     for i = 1, (#tasks > 1 or not Adapter.FindPlace(member.place or {})) and math.min(#tasks, MAX_SHOWN_TASKS) or 0 do
-        local text = Sync.TaskText(tasks[i])
-        if not (note and note:find(text, 1, true)) then
+        local text, isCounted = Sync.TaskText(tasks[i]), false
+        for _, count in ipairs(note and countsOf(member) == note and member.counts or {}) do
+            isCounted = isCounted or tasks[i].kind == "c" and tasks[i].id == count.quest
+        end
+        if not isCounted and not (note and note:find(text, 1, true)) then
             lines[#lines + 1] = { text = text, role = "note", color = Theme.colors.text, icon = TASK_ICONS[tasks[i].kind], card = card, isDetail = true }
         end
     end
@@ -541,7 +572,8 @@ function GroupWindow.Lines()
     addSync(lines)
     local isSynced = Sync.isLeader or Sync.leader ~= nil
     for card, member in ipairs(Party.members) do
-        local side, sideColor, note = placeOf(member)
+        local side, sideColor, note, whole = placeOf(member)
+        local placed = note
         local distance = distanceOf(member)
         local experience = experienceOf(member)
         local answer = member.answer
@@ -560,6 +592,7 @@ function GroupWindow.Lines()
         lines[#lines + 1] = {
             text = member.shown, role = "heading", color = classColor(member), side = side, sideColor = sideColor, card = card,
             member = member, note = note, experience = experience, tip = member.name,
+            about = whole and note == placed and { whole } or nil,
             tellFigures = experience and function() tellFigures(member, experience) end or nil,
             action = canClick and (isCompany and L.COMPANY_CLICK_END or L.COMPANY_CLICK) or nil,
             onClick = canClick and function() toggleCompany(member) end or nil,
@@ -584,6 +617,8 @@ end
 ---@param single number  height of one line
 ---@return number
 local function heightOf(text, isWrapped, single)
+    -- More of it would lie over the next line.
+    text:SetMaxLines(isWrapped and MAX_TEXT or 1)
     return isWrapped and math.max(single, math.min(math.ceil(text:GetStringHeight()), single * MAX_TEXT)) or single
 end
 
@@ -611,7 +646,7 @@ local function drawHead(row, line, isWrapped)
     row.note:SetWordWrap(isWrapped)
     Theme.StyleText(row.note, "note", Theme.colors.text, textScale)
     row.note:SetWidth(windowWidth() - (layout.edge + layout.side) * 2 - layout.badge - 9)
-    row.note:SetText(line.note or "")
+    row.note:SetText((isWrapped and line.note or (line.note or ""):gsub("\n", ", ")))
     row.note:SetShown(layout.hasNote)
     local texts = NAME_HEIGHT * textScale
         + (layout.hasNote and line.note and LINE_GAP - 1 + heightOf(row.note, isWrapped, NOTE_HEIGHT * textScale) or 0)
@@ -823,26 +858,27 @@ function GroupWindow.Read()
         GroupWindow.signature = signature
         GroupWindow.Draw(lines)
     end
+    Floating.SetGrowth(frame, Settings.Get("partyGrow") == "growUp")
     GroupWindow.Dock()
     frame:Show()
     frame.tab:Place()
 end
 
---- Left of the step window, or right of it where there is no room.
+--- Left of the step window, or right of it where there is no room. The edges that stay where they are lie side by side.
 function GroupWindow.Dock()
     local frame, steps = GroupWindow.frame, ns.StepWindow.frame
     if frame.isMoving or Floating.HasPlace(frame) or not (steps and steps:IsShown() and steps:GetLeft()) then
         return
     end
     local ratio = steps:GetEffectiveScale() / frame:GetEffectiveScale()
-    local x, y = steps:GetLeft() * ratio - DOCK_GAP - frame:GetWidth(), steps:GetTop() * ratio
+    local x, y = steps:GetLeft() * ratio - DOCK_GAP - frame:GetWidth(), (frame.growsUp and steps:GetBottom() or steps:GetTop()) * ratio
     if x < 0 then
         x = steps:GetRight() * ratio + DOCK_GAP
     end
     if frame.dockX ~= x or frame.dockY ~= y then
         frame.dockX, frame.dockY = x, y
         frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+        frame:SetPoint(frame.growsUp and "BOTTOMLEFT" or "TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
     end
 end
 

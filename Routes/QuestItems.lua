@@ -8,7 +8,8 @@ local QuestData = ns.QuestData
 local QuestItems = {}
 ns.QuestItems = QuestItems
 
----@alias GFItemVerdict "needed"|"unclear"|"useless"
+--- Unlisted is what can be handed in again and again: neither left over nor waiting for a quest.
+---@alias GFItemVerdict "needed"|"unclear"|"useless"|"unlisted"
 
 ---@class GFBagItem
 ---@field id number
@@ -19,12 +20,14 @@ ns.QuestItems = QuestItems
 ---@field startsQuest number|nil
 ---@field isEquipment boolean
 ---@field isUsable boolean
+---@field isGoods boolean        worth something to others: not bound, and better than common
 
 ---@class GFItemReport
 ---@field item GFBagItem
 ---@field verdict GFItemVerdict
 ---@field reason string            key of the text that explains it
 ---@field quests number[]          the quests it is about
+---@field note string|nil            key of a text about what else it is good for
 
 ---@class GFQuestState
 ---@field IsDone fun(id: number): boolean
@@ -34,6 +37,25 @@ local QUEST_CLASS, KEY_CLASS = 12, 13
 local QUEST_BIND = 4
 local LAST_BAG = 5 -- with the bag for reagents, if there is one
 local FRAME_MILLISECONDS = 8
+local UNCOMMON = 2
+
+-- What the quest data does not tell. Items that can go after a quest, whatever comes after it.
+---@type table<number, number>
+local DONE_AFTER = { [3248] = 252, [10515] = 3463 }
+---@type table<number, string>
+local NOTES = { [10515] = "ITEM_NOTE_TORCH" }
+-- Materials for professions, which quests only ask for as well.
+---@type table<number, boolean>
+local MATERIALS = { [11754] = true }
+-- Of use without their quest: they call bosses, or show what cannot be seen otherwise.
+---@type table<number, boolean>
+local USEFUL = {
+    -- Umi's Mechanical Yeti; Black Lodestone, J'eevee's Jar and Xorothian Glyphs for the rituals of other warlocks
+    [12928] = true, [18629] = true, [18663] = true, [18670] = true,
+    -- Rockets, Banner of Provocation, the braziers, Extra-Dimensional Ghost Revealer
+    [21557] = true, [21558] = true, [21559] = true, [21571] = true, [21574] = true, [21576] = true, [21986] = true,
+    [22049] = true, [22050] = true, [22051] = true, [22052] = true, [22056] = true, [22057] = true, [22115] = true,
+}
 
 -- item -> quests that ask for it or hand it out; quest -> quests that come after it
 ---@type table<number, number[]>|nil, table<number, number[]>
@@ -52,9 +74,10 @@ end
 
 ---@param map table<number, number[]>
 ---@param key number|nil
----@param id number
+---@param id number|nil
 local function put(map, key, id)
-    if not key or key == 0 then
+    -- The data says 0 where there is none.
+    if not key or key == 0 or id == 0 then
         return
     end
     local list = map[key]
@@ -97,7 +120,7 @@ function QuestItems.Prepare(onDone)
                 put(items, item, id)
                 tools[item] = true
             end
-            put(after, id, get("Quest", id, "nextQuestInChain"))
+            put(after, id, get("Quest", id, "nextQuestInChain") or 0)
             for _, group in ipairs(QuestData.Prerequisites(id)) do
                 for _, before in ipairs(group) do
                     put(after, before, id)
@@ -150,19 +173,22 @@ function QuestItems.InBags()
             if id then
                 local quest = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot) or {}
                 local _, _, _, slotName, _, class = C_Item.GetItemInfoInstant(id)
-                local bind = select(14, C_Item.GetItemInfo(id))
+                local loaded, _, quality = C_Item.GetItemInfo(id)
+                local bind, _, _, isReagent = select(14, C_Item.GetItemInfo(id))
                 local startsQuest = quest.questID or QuestData.Get("Item", id, "startQuest")
                 startsQuest = startsQuest and startsQuest > 0 and startsQuest or nil
-                if class ~= KEY_CLASS and (class == QUEST_CLASS or bind == QUEST_BIND or quest.isQuestItem or startsQuest) then
+                local isMaterial = MATERIALS[id] or isReagent and bind ~= QUEST_BIND and not startsQuest
+                if class ~= KEY_CLASS and not isMaterial and (class == QUEST_CLASS or bind == QUEST_BIND or quest.isQuestItem or startsQuest) then
                     local item = known[id]
                     if not item then
                         item = {
                             id = id, count = 0, places = {}, icon = info.iconFileID, startsQuest = startsQuest,
                             name = info.itemName or C_Item.GetItemInfo(id) or QuestData.Get("Item", id, "name") or tostring(id),
                             -- As long as the client has not loaded it, nobody knows: rather yes.
-                            isUsable = C_Item.GetItemInfo(id) == nil
+                            isUsable = loaded == nil
                                 or C_Item.GetItemSpell ~= nil and C_Item.GetItemSpell(id) ~= nil,
                             isEquipment = slotName ~= nil and slotName ~= "" and slotName ~= "INVTYPE_NON_EQUIP_IGNORE",
+                            isGoods = loaded == nil or (quality or 0) >= UNCOMMON and bind == 0,
                         }
                         known[id], list[#list + 1] = item, item
                     end
@@ -242,7 +268,7 @@ function QuestItems.Judge(item, state)
     ---@type table<number, boolean>
     local seen = {}
     for _, list in ipairs({ questsOf and questsOf[item.id] or {}, QuestData.Get("Item", item.id, "relatedQuests") or {},
-        { item.startsQuest } }) do
+        { item.startsQuest }, { DONE_AFTER[item.id] } }) do
         for _, id in ipairs(list) do
             if not seen[id] and (QuestData.Exists(id) or id == item.startsQuest) then
                 seen[id] = true
@@ -252,17 +278,28 @@ function QuestItems.Judge(item, state)
     end
     if #found.log > 0 then
         return report("needed", "ITEM_LOG", found.log)
+    elseif DONE_AFTER[item.id] and state.IsDone(DONE_AFTER[item.id]) then
+        local result = report("useless", "ITEM_DONE", { DONE_AFTER[item.id] })
+        result.note = NOTES[item.id]
+        return result
     elseif item.startsQuest and tContains(found.open, item.startsQuest) then
         return report("needed", "ITEM_STARTS", { item.startsQuest })
+    elseif #found["repeat"] > 0 then
+        return report("unlisted", "ITEM_REPEAT", found["repeat"])
     elseif #found.open > 0 then
         return report("needed", "ITEM_OPEN", found.open)
-    elseif #found["repeat"] > 0 then
-        return report("unclear", "ITEM_REPEAT", found["repeat"])
-    elseif not questsOf or #found.done == 0 then
-        return report("unclear", #found.never > 0 and "ITEM_NEVER" or "ITEM_UNKNOWN", found.never)
     end
     local rewards = QuestData.Get("Item", item.id, "questRewards")
-    if item.isEquipment or rewards and #rewards > 0 then
+    local isReward = rewards ~= nil and #rewards > 0
+    if not questsOf or #found.done == 0 then
+        if #found.never == 0 and isReward then
+            return report("unclear", "ITEM_REWARD", rewards)
+        end
+        return report("unclear", #found.never > 0 and "ITEM_NEVER" or "ITEM_UNKNOWN", found.never)
+    end
+    if USEFUL[item.id] or item.isGoods then
+        return report("unclear", "ITEM_USEFUL", found.done)
+    elseif item.isEquipment or isReward then
         return report("unclear", "ITEM_REWARD", rewards)
     end
     local continuation = (item.isUsable or tools[item.id]) and openContinuation(found.done, state)
@@ -278,8 +315,11 @@ function QuestItems.Report()
     local state = QuestItems.State()
     ---@type GFItemReport[]
     local reports = {}
-    for i, item in ipairs(QuestItems.InBags()) do
-        reports[i] = QuestItems.Judge(item, state)
+    for _, item in ipairs(QuestItems.InBags()) do
+        local report = QuestItems.Judge(item, state)
+        if report.verdict ~= "unlisted" then
+            reports[#reports + 1] = report
+        end
     end
     table.sort(reports, function(a, b)
         if a.item.name ~= b.item.name then

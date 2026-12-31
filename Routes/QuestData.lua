@@ -352,6 +352,23 @@ function QuestData.Orders(id)
     return ordersOf[id]
 end
 
+--- Which objective of a quest a text is about. The game may count them in another order than the guide, so the name
+--- decides. The longest one wins, because one name can be part of another.
+---@param id number
+---@param text string
+---@return number|nil
+function QuestData.ObjectiveIn(id, text)
+    local orders = QuestData.Orders(id)
+    ---@type number|nil
+    local best
+    for i, order in ipairs(orders) do
+        if order.name and text:find(order.name, 1, true) and (not best or #order.name > #orders[best].name) then
+            best = i
+        end
+    end
+    return best or #orders == 1 and 1 or nil
+end
+
 --- What a quest asks for, for guides that do not say it themselves.
 ---@param id number
 ---@return string|nil

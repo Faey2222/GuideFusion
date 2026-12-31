@@ -46,6 +46,31 @@ for _, id in ipairs(Q.AllIds()) do
 end
 for reason, n in pairs(counts) do print("  after the quest", reason, n) end
 assert(example and chain and counts.ITEM_DONE > 200)
+-- a quest 0 never follows, and what players reported is judged as it should be
+do
+    local always = { isUsable = true }
+    for thing, quest in pairs({ [3248] = 252, [268520] = 95124, [10515] = 3463, [11569] = 4292, [11570] = 4292, [274981] = 95066 }) do
+        done, log = { [quest] = true }, {} local r = judge(thing, always)
+        assert(r.verdict == "useless" and r.quests[1] == quest, thing .. " " .. r.reason)
+        assert((r.note ~= nil) == (thing == 10515) and (not r.note or GF.L[r.note]))
+        done = {} assert(judge(thing, always).verdict ~= "useless", thing) log[quest] = true assert(judge(thing, always).reason == "ITEM_LOG")
+    end
+    done, log = { [3463] = true }, {} assert(judge(10515, { isEquipment = true }).verdict == "useless")
+    done = {} for _, id in ipairs(Q.AllIds()) do done[id] = true assert(id ~= 0) end
+    for _, id in ipairs(Q.Reader("Item").GetAllIds()) do for _, q in ipairs(judge(id, always).quests) do assert(q ~= 0, "quest 0") end end
+    for _, thing in ipairs({ 21986, 22049, 22057, 21571, 12928 }) do assert(judge(thing, always).verdict == "unclear", thing) end
+    assert(judge(example).verdict == "useless" and judge(example, { isGoods = true }).reason == "ITEM_USEFUL")
+    -- handed in again and again: listed only while the quest is in the log. A material never is
+    bags[0][1], bags[0][2] = { id = 12840, count = 9, name = "Scourgestone" }, { id = 11754, count = 1, name = "Black Diamond" }
+    assert(#QI.InBags() == 1 and #QI.Report() == 0) log = { [5510] = true } assert(#QI.Report() == 1 and QI.Report()[1].verdict == "needed")
+    local info = C_Item.GetItemInfo log = {} bags[0][2] = { id = example, count = 1, name = "Goods" }
+    local quality, bind, isReagent = 2, 0, false
+    C_Item.GetItemInfo = function() return "x", "", quality, 1, 1, "", "", 1, "", 1, 1, 12, 0, bind, 0, nil, isReagent end
+    local function goods() for _, thing in ipairs(QI.InBags()) do if thing.id == example then return thing.isGoods end end end
+    assert(goods() == true) bind = 4 assert(goods() == false) bind, quality = 0, 1 assert(goods() == false)
+    isReagent = true assert(goods() == nil) bind = 4 assert(goods() == false) C_Item.GetItemInfo = info
+    bags[0] = {}
+end
 -- the chain is finished as well: now it may go, unless something else follows
 done = { [chain[3]] = true } assert(judge(chain[1], { isUsable = true }).verdict == "unclear")
 done, log = { [chain[3]] = true, [chain[2]] = true }, {} assert(judge(chain[1]).quests[1] ~= chain[2])

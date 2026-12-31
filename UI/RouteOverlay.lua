@@ -269,13 +269,19 @@ local function membersOf(instance)
     return members
 end
 
+--- Paused there is no way to show, except back to the own corpse.
+---@param surface GFSurface
+---@return boolean
+local function isWanted(surface)
+    return Settings.Get(surface.name .. "Route") and (Trip.corpse ~= nil or not ns.StepWindow.isSmall) and #Trip.stops > 0
+end
+
 ---@param elapsed number|nil
 function Overlay.DrawMinimap(elapsed)
     if not minimap then
         return
     end
-    local player = Settings.Get("minimapRoute") and (Trip.corpse or not ns.StepWindow.isSmall)
-        and #Trip.stops > 0 and Trip.PlayerPoint()
+    local player = isWanted(minimap) and Trip.PlayerPoint()
     if not player then
         clear(minimap)
         return
@@ -360,7 +366,7 @@ function Overlay.DrawWorldMap(elapsed)
     local canvas = world.frame:GetParent()
     local width, height = canvas:GetWidth(), canvas:GetHeight()
     local zoom = WorldMapFrame:GetCanvasScale() or 1
-    if not Settings.Get("worldRoute") or not map or width <= 0 or zoom <= 0 or #Trip.stops == 0 then
+    if not isWanted(world) or not map or width <= 0 or zoom <= 0 then
         clear(world)
         return
     end

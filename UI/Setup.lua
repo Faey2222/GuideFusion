@@ -119,14 +119,16 @@ end
 ---@param page Frame|table
 ---@param addon GFSetupAddon
 ---@param top number
+---@param width number
+---@param isBrief boolean  in the settings: no recommendation, and a word for what is loaded as well
 ---@return number height
 ---@return fun() refresh
-local function addAddon(page, addon, top)
+local function addAddon(page, addon, top, width, isBrief)
     local card = CreateFrame("Frame", nil, page)
     Theme.Card(card, Theme.colors.quiet)
     card:SetPoint("TOPLEFT", 0, -top)
     local left = ADDON_ROOM + LOGO + 14
-    local room = ROOM - left - ADDON_ROOM * 2 - ENABLE_WIDTH
+    local room = width - left - ADDON_ROOM * 2 - ENABLE_WIDTH
     -- Without a picture its first letter takes the place.
     local logo = CreateFrame("Frame", nil, card)
     logo:SetSize(LOGO, LOGO)
@@ -155,19 +157,23 @@ local function addAddon(page, addon, top)
         return line
     end
     local use = addText(L["ADDON_" .. addon.key], Theme.colors.text, name)
-    local why = not addon.isRequired and addText(L["ADDON_" .. addon.key .. "_WHY"], Theme.colors.accent, use) or nil
+    local why = not addon.isRequired and not isBrief and addText(L["ADDON_" .. addon.key .. "_WHY"], Theme.colors.accent, use) or nil
     local height = 24 + name:GetStringHeight() + use:GetStringHeight() + (why and why:GetStringHeight() + 3 or 0)
-    card:SetSize(ROOM, height)
+    card:SetSize(width, height)
     local state = Theme.Text(card, "note", Theme.colors.muted)
-    state:SetPoint("RIGHT", -ADDON_ROOM, 0)
     local mark = Theme.Texture(card, "ARTWORK", Theme.Media("done"), Theme.colors.done)
     mark:SetSize(MARK, MARK)
     mark:SetPoint("RIGHT", -ADDON_ROOM, 0)
-    local enable = Theme.Button(card, ENABLE_WIDTH, function() Setup.Enable(addon) end)
+    ---@type fun()
+    local refresh
+    local enable = Theme.Button(card, ENABLE_WIDTH, function()
+        Setup.Enable(addon)
+        refresh()
+    end)
     enable.SetLabel(L.ADDON_ENABLE)
-    enable.SetStyle("secondary", L.ADDON_ENABLE_HINT)
+    enable.SetStyle("secondary", isBrief and L.ADDON_ENABLE_LATER or L.ADDON_ENABLE_HINT)
     enable:SetPoint("RIGHT", -ADDON_ROOM, 0)
-    return height, function()
+    function refresh()
         local now = stateOf(addon)
         local isWaiting = now == "off" and Setup.enabled and Setup.enabled[addon.key]
         local color = now == "missing" and addon.isRequired and Theme.alarm.accent or STATE_COLORS[isWaiting and "on" or now]
@@ -175,12 +181,30 @@ local function addAddon(page, addon, top)
         picture:SetTexture(file)
         picture:SetShown(file ~= nil)
         ground:SetShown(file == nil)
-        state:SetText(isWaiting and L.ADDON_WAITING or now ~= "on" and L["ADDON_IS_" .. now] or "")
+        state:SetText(isWaiting and L.ADDON_WAITING or (now ~= "on" or isBrief) and L["ADDON_IS_" .. now] or "")
+        state:ClearAllPoints()
+        state:SetPoint("RIGHT", now == "on" and -ADDON_ROOM - MARK - 8 or -ADDON_ROOM, 0)
         state:SetTextColor(unpack(color))
         enable:SetShown(now == "off" and not isWaiting)
-        state:SetShown(not enable:IsShown() and now ~= "on")
+        state:SetShown(not enable:IsShown() and (now ~= "on" or isBrief))
         mark:SetShown(now == "on")
     end
+    return height, refresh
+end
+
+--- What is installed and loaded, for the settings.
+---@param page Frame|table
+---@param width number
+---@param top number
+---@param refreshers fun()[]
+---@return number bottom
+function Setup.AddStates(page, width, top, refreshers)
+    for _, addon in ipairs(ADDONS) do
+        local height, refresh = addAddon(page, addon, top, width, true)
+        refreshers[#refreshers + 1] = refresh
+        top = top + height + 6
+    end
+    return top - 6
 end
 
 ---@param page Frame|table
@@ -193,7 +217,7 @@ local function buildAddons(page)
         top = top + 18
         for _, addon in ipairs(ADDONS) do
             if (addon.isRequired == true) == isRequired then
-                local height, refresh = addAddon(page, addon, top)
+                local height, refresh = addAddon(page, addon, top, ROOM, false)
                 refreshers[#refreshers + 1] = refresh
                 top = top + height + 6
             end
@@ -596,7 +620,9 @@ function Setup.Enable(addon)
     Setup.enabled = Setup.enabled or {}
     Setup.enabled[addon.key], Setup.needsReload = true, true
     Settings.PlaySound("switch")
-    Setup.Refresh()
+    if Setup.frame then
+        Setup.Refresh()
+    end
 end
 
 --- The window takes the whole screen, so in a fight it comes only afterwards.

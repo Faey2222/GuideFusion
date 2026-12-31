@@ -64,6 +64,18 @@ do
     for name, value in pairs(kept) do _G[name] = value or nil end
 end
 
+-- a sentence that says nothing but whom to kill and what to loot, in any language
+do
+    local colors = RXPNS.guideTextColors RXPNS.guideTextColors = { RXP_ENEMY_ = "FFFF5722", RXP_LOOT_ = "FF00BCD4" }
+    local read = GF.RestedXP.ReadOrder local function enemy(n) return "|c" .. RXPNS.guideTextColors.RXP_ENEMY_ .. n .. "|r" end local function loot(n) return "|c" .. RXPNS.guideTextColors.RXP_LOOT_ .. n .. "|r" end
+    local foes, items = read("T\195\182tet " .. enemy("Rex") .. " und " .. enemy("Alter Rex") .. ". Pl\195\188ndert sie f\195\188r " .. loot("Knochen") .. " und " .. loot("Schuppe"), RXPNS)
+    assert(foes and table.concat(foes, ",") == "Rex,Alter Rex" and table.concat(items, ",") == "Knochen,Schuppe")
+    assert(read("Kill " .. enemy("Rex") .. ". Loot them for their " .. loot("Bones"), RXPNS) and read("Kill " .. enemy("Rex"), RXPNS))
+    for _, more in ipairs({ "Kill " .. enemy("Rex") .. " in the cave", "Kill " .. enemy("Rex") .. ". Loot them for their " .. loot("Bones") .. " east of the river",
+        "Open the chest", "Take " .. loot("Bones"), "Kill " .. enemy("Rex") .. " with |cFF123456the horn|r", "Kill " .. enemy("Rex") .. " |T1:0|t" }) do assert(not read(more, RXPNS), more) end
+    RXPNS.guideTextColors = colors
+end
+
 local dungeonsFound = 0
 for _, ref in ipairs(refs) do
     RXPNS.currentGuideName = "UNTOUCHED"

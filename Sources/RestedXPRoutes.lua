@@ -145,15 +145,17 @@ end
 --- First line of a step, without colours and pictures.
 ---@param step GFStep
 ---@return string|nil
+---@return string|nil brief  only the names, if the line is nothing but an order to kill and loot
 function Adapter.StepText(step)
     local rxp = Access.GetRXP()
     for line in (rxp and Access.StepText(step.raw, rxp) or ""):gmatch("[^\n]+") do
+        local foes, loot = Access.ReadOrder(line, rxp)
         line = strtrim((line:gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
         if line ~= "" then
-            return line
+            return line, foes and loot and table.concat(#loot > 0 and loot or foes, ", ") or nil
         end
     end
-    return nil
+    return nil, nil
 end
 
 ---@param guide table

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.37.0
+
+This version has new files: restart the game after the update, `/reload` is not enough.
+
+### New
+
+- Where the guide leads past merchants, a notice says what is worth doing there: sell grey items, repair, buy arrows or
+  bullets, food or drink. It only names what you need and what somebody there offers, once for each place, and leads to the
+  merchant on a click. Off in the settings under "Notices". Needs QuestieDB.
+- The group window shows how much a member has of each thing the step wants, such as "6/8 Claws". That is only known from
+  those who have this version as well.
+- The main window has a page "What's new" in place of "Find a place". The latter is still behind the pin in the step window.
+
+### Changed
+
+- The settings have more room between their lines. Those of the step window are on one page with tabs, and the pages of the
+  route line and the group have tabs as well. What has nothing to do with the main window left its page: there are pages for
+  general things, notices and other addons now. "Take the flight by itself" is with the walking paths of the route line.
+  Everything you have set stays as it is.
+- A guide is still recommended at its last level, such as 55-56 at level 56, as long as its quests are not nearly all done.
+  Guides that lead on come before it.
+- All sounds are louder.
+- The settings that kept the numbers and buttons of other addons are gone, they only did half of what they said. Both stay
+  away as long as GuideFusion shows its own. In their place the settings show which addons are installed and loaded, and
+  switch on those that are off.
+- The group window grows upwards, its lower edge stays where it is. The settings of the group can turn that around.
+- The current step begins with its tasks, with their counts at the right. A sentence that only says once more what to loot
+  is left at the enemies it names; the tooltip has all of it. Whatever says more stays. The compact view has advice in the
+  tooltip too, and three dots behind the task tell of it.
+- The group window says what a member is after in a few names instead of the whole sentence. Long texts there no longer lie
+  over the next line.
+
+### Fixed
+
+- A paused guide no longer shows its route on the world map or its goal on the flight map, and takes no flight by itself.
+- Quest items: many that were left over stayed under "Unclear" because of a quest "0" that was said to come next. They can go
+  now. What belongs to a quest that can be repeated is no longer listed, nor are materials for professions. Items that are of
+  use without their quest are never offered for deletion.
+
 ## 0.36.0
 
 This version has new files: restart the game after the update, `/reload` is not enough.

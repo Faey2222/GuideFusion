@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: 0.36.0, an early version. Expect rough edges and please report what goes wrong.**
+**Status: 0.37.0, an early version. Expect rough edges and please report what goes wrong.**
 
 ## Install
 
@@ -27,7 +27,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 ## Use
 
 - The first time, a **setup** shows which addons are there and lets you choose the views of step and group window, route and arrow.
-  Open it again with `/gf install` or in the settings (main window). `/gf install check` also reads all guides anew.
+  Open it again with `/gf install` or in the settings (General). `/gf install check` also reads all guides anew.
 - `/gf`, the button at the minimap, the one in the menu of Esc or a key binding (category AddOns) opens the window.
   A right click on the button at the minimap opens the guides, dragging moves it.
 - Size: drag the lower right corner or turn the mouse wheel with Ctrl held, right-click the corner for the
@@ -37,7 +37,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 - **Step window**: what to do now, with ticks and progress, what runs alongside and what comes next.
   It takes the place of RestedXP's window, which works on unseen. Click a line to tick it off.
   Three views (list button or right click): full with all steps, compact with the next ones, ultra
-  compact with the task only. Paused, only the title is left, arrow and minimap show nothing; in dungeons that
+  compact with the task only. Paused, only the title is left, arrow and maps show nothing; in dungeons that
   happens by itself unless you turn it off. Bars show the remaining flight time and waiting times.
 - **Ways on foot** (settings, route line): prefer roads or take the fastest way. Both keep out of towns of the other faction if QuestieDB is installed.
 - **Tabs**: tabs stand beside the step window (on top of it in the ultra compact view), the plus next to them opens another guide beside the running one, up to five. Only the active tab
@@ -102,6 +102,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 | `UI/Floating.lua` | Position and size of these two |
 | `UI/SettingsPage.lua` | Settings with live preview, built from `Core/Settings.lua` |
 | `UI/TargetMenu.lua`, `Routes/Services.lua` | Own destinations, nearest services |
+| `Routes/Supplies.lua` | Reminds of merchants where the guide leads past them |
 | `UI/RouteOverlay.lua` | Draws the way ahead on minimap and world map |
 | `UI/MainWindow.lua` | Window with map, card and playback |
 | `UI/WindowLists.lua`, `UI/WindowRoute.lua` | Its left column, adapting routes |

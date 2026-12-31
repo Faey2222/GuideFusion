@@ -35,8 +35,9 @@ local CATEGORIES = {
 }
 ---@type table<string, string>
 local PAGE_ICONS = {
-    route = "route", minimap = "compass", world = "chart", arrow = "traveller", tracker = "steps", trackerLook = "rows",
-    buttons = "keys", party = "people", window = "sidebar", sound = "speaker",
+    route = "route", minimap = "compass", world = "chart", arrow = "traveller", tracker = "steps",
+    buttons = "keys", party = "people", window = "sidebar", general = "gear", notices = "alert",
+    others = "branch", sound = "speaker",
 }
 ---@param count number
 ---@return string
@@ -641,6 +642,8 @@ function Window:ShowList()
         self:ShowRoute()
     elseif self.mode == "settings" then
         self:ShowSettings()
+    elseif self.mode == "news" then
+        self:ShowNews()
     else
         self:ShowStations()
     end

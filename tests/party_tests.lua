@@ -520,6 +520,40 @@ do
         assert(heights[1] >= heights[2] and heights[2] > heights[3] and heights[3] <= 160, table.concat(heights, " "))
         G.rows[1].scripts.OnClick(G.rows[1], "RightButton") assert(G.menu.shade:IsShown() and #G.menu.rows == 5) G.menu.rows[3].onClick() assert(GF.Settings.Get("partyView") == "full" and G.frame.title:IsShown() and not G.frame.tab:IsShown()) G.menu:Hide()
         P.members = { P.members[2] } GF.Sync.leader = "Somebody" G.signature = nil G.Read() local all = 0 for _, row in ipairs(G.rows) do all = all + (row:IsShown() and 1 or 0) end assert(all > 4, "leaves out although there is room")
+        -- how much of each thing a member has, named here; without that the sum
+        do
+            local L, Orders, FindPlace, member = GF.L, GF.QuestData.Orders, A.FindPlace, P.members[1] local name, had = member.name, { member.goal, member.have, member.need, member.place, member.company, member.answer }
+            GF.QuestData.Orders = function(id) return id == 77 and { { name = "Claws" }, { name = "Teeth" } } or {} end
+            assert(GF.QuestData.ObjectiveIn(77, "Teeth: 1/2") == 2 and GF.QuestData.ObjectiveIn(77, "Eyes: 1/2") == nil)
+            A.FindPlace = function() return { ahead = 0, isSame = true, text = "Kill Rex. Loot them for their Claws", brief = "Claws, Teeth" } end
+            member.place, member.company, member.answer, member.have, member.need = member.place or { step = 1, total = 2, guide = "aa" }, nil, nil, 14, 16
+            member.goal = { tasks = { { kind = "c", id = 77 }, { kind = "c", id = 78 } } }
+            local function head() for i, line in ipairs(G.Lines()) do if line.member == member then return line, G.Lines()[i + 1] end end end
+            local function note() return GF.Theme.WithoutColors(head().note) end
+            W.Receive(name, "C1:1:1:77,1,8,8;77,2,6,8") assert(note() == "6/8 Teeth\n8/8 Claws", note())
+            GF.Settings.Set("partyView", "compact") G.signature = nil G.Read() local isOne = false for _, row in ipairs(G.rows) do isOne = isOne or row:IsShown() and GF.Theme.WithoutColors(row.note.text or "") == "6/8 Teeth, 8/8 Claws" end assert(isOne, "one line in the compact view") GF.Settings.Set("partyView", "full") assert(head().about[1]:find("Loot them", 1, true))
+            local finish = 0 for _, line in ipairs(G.Lines()) do if line.icon == "objective" then finish = finish + 1 end end assert(finish == 1, "a counted quest is told twice")
+            for _, bad in ipairs({ "-", "", "77,1", "x,1,2,3", "77,9,1,2", "99,1,1,2" }) do W.Receive(name, "C1:1:1:" .. bad) assert(note() == "14/16  Claws, Teeth", bad .. note()) end
+            GF.QuestData.Orders, A.FindPlace = Orders, FindPlace member.goal, member.have, member.need, member.place, member.company, member.answer = unpack(had, 1, 6)
+            member.counts = nil
+        end
+        -- grows upwards: the lower edge stands still, also of a place from before, and beside the step window it gets no own place
+        do
+            local F, S, SW, floating = G.frame, GF.Settings, GF.StepWindow, GuideFusionDB.floating
+            local steps, view = SW.frame, S.Get("partyView")
+            assert(S.Get("partyGrow") == "growUp", "the default")
+            GuideFusionDB.floating = { party = { "TOPLEFT", "BOTTOMLEFT", 300, 500 } }
+            S.Set("partyGrow", "growDown") S.Set("partyView", "compact") F.growsUp = false F:ClearAllPoints() F:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 300, 500) G.Refresh()
+            local low = F:GetHeight() S.Set("partyView", "full") assert(F:GetHeight() > low and F:GetTop() == 500)
+            S.Set("partyGrow", "growUp") local bottom = F:GetBottom() assert(math.abs(F:GetTop() - 500) < 0.01 and GuideFusionDB.floating.party[1] == "BOTTOMLEFT")
+            S.Set("partyView", "compact") assert(math.abs(F:GetBottom() - bottom) < 0.01 and F:GetTop() < 500)
+            GuideFusionDB.floating = {}
+            if not SW.frame then SW.Create() end SW.Read() SW.frame:Show()
+            local function apart(edge) return math.abs(F[edge](F) * F:GetEffectiveScale() - SW.frame[edge](SW.frame) * SW.frame:GetEffectiveScale()) end
+            GF.Floating.Reset(F) G.Refresh() assert(apart("GetBottom") < 0.01 and not GF.Floating.HasPlace(F))
+            S.Set("partyGrow", "growDown") G.Refresh() assert(apart("GetTop") < 0.01 and not GF.Floating.HasPlace(F))
+            S.Set("partyGrow", "growUp") if not steps then SW.frame:Hide() SW.frame = nil end GuideFusionDB.floating = floating S.Set("partyView", view)
+        end
         -- text of another size: larger in a wider window, smaller in the same
         do
             local sizes, texts = {}, { G.rows[1].text, G.rows[1].side, G.rows[1].note }
@@ -579,6 +613,19 @@ do
     states.Polestar_Guides = "DEP_INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[3]) == "blocked") states.Polestar_Guides = "DISABLED"
     states.QuestieDB = "INTERFACE_VERSION" assert(U.StateOf(U.ADDONS[1]) == "blocked") states.QuestieDB = "on"
 
+    -- the settings tell the same, without the setup ever having been open
+    do
+        assert(not U.frame, "too late to test this")
+        local page = CreateFrame("Frame", nil, UIParent) page:SetSize(600, 500)
+        local refreshers, from = {}, #ALL_FRAMES
+        assert(U.AddStates(page, 600, 0, refreshers) > 150 and #refreshers == #U.ADDONS)
+        for _, refresh in ipairs(refreshers) do refresh() end
+        local switch, said = nil, {}
+        for i = from + 1, #ALL_FRAMES do local f = ALL_FRAMES[i] if rawget(f, "SetLabel") and f:IsShown() then assert(not switch, "two are off") switch = f end end
+        assert(switch, "nothing to switch on") switch:Click()
+        assert(enabled.Polestar and U.enabled.polestar and U.needsReload and not switch:IsShown() and reloads == 0)
+        U.enabled, U.needsReload = nil, false for name in pairs(enabled) do enabled[name] = nil end
+    end
     -- once for everyone, also after an update from 0.35.0
     GuideFusionDB.setup = "done" assert(U.IsWanted()) GuideFusionDB.setup = nil assert(U.IsWanted())
     MOCK_COMBAT = true U.OnLogin() table.remove(TIMERS)() assert(not (U.frame and U.frame:IsShown()), "in the way of a fight")

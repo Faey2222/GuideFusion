@@ -126,7 +126,8 @@ end
 
 --- Puts the mark where it belongs by now: the way may still be searched, and the map may move its buttons.
 function FlightMark.Update()
-    local board = Trip.NextRide()
+    -- A paused guide shows no way, and takes no flight by itself either.
+    local board = not ns.StepWindow.isSmall and Trip.NextRide() or nil
     local slot, name = nil, nil
     if board and board.mode == "fly" and board.flight then
         slot, name = ns.Flights.SlotOf(board.flight)

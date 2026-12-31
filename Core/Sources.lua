@@ -96,20 +96,6 @@ function Sources.CanAdapt(ref)
     return source ~= nil and not source.isFixed and not (ref and ref.isSide)
 end
 
---- Whether there is another addon whose windows could get in the way.
----@return boolean
-function Sources.HasOthers()
-    if not ns.Engine.IsActive() then
-        return true
-    end
-    for _, source in ipairs(Sources.Available()) do
-        if source.isForeign and not source.isCatalog then
-            return true
-        end
-    end
-    return false
-end
-
 -- Several addons may have a guide open. The one started last leads, the others keep theirs.
 -- While the game starts they all open their guides again, which says nothing.
 local isSettled = false

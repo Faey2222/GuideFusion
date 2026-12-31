@@ -15,7 +15,7 @@ local Floating = ns.Floating
 ---@field bodyTop number     where it begins in the window
 ---@field scrollKey string|nil  guide and step it belongs to
 ---@field listHeight number  of the step list, smaller than set if the window gets too high
----@field isSmall boolean     paused: only the title is left, arrow and minimap show nothing
+---@field isSmall boolean     paused: only the title is left, arrow and maps show nothing
 ---@field isOpenInside boolean|nil  the player wants to see it in this dungeon
 local StepWindow = { isSmall = false }
 ns.StepWindow = StepWindow
@@ -606,7 +606,7 @@ local function firstTask(state)
                 if step.isMain and not task then
                     found, task, advice = step, line, said
                 end
-            elseif not line.Toggle and not line.isHint then
+            elseif not line.Toggle and not line.isHint and not line.foes then
                 said = line
             end
             -- Better the text of a step without tasks than one that is ticked off.
@@ -743,8 +743,9 @@ function StepWindow.Draw(state, timers, ride)
     ---@param iconColor GFColor|nil
     ---@param box "box"|"box-on"|nil  to tick off
     ---@param count string|nil  at the right; the text then has only one line
+    ---@param isWrapped boolean|nil  or several all the same
     ---@return Button|table
-    local function add(text, role, color, icon, iconColor, box, count)
+    local function add(text, role, color, icon, iconColor, box, count, isWrapped)
         used = used + 1
         local row = StepWindow.GetRow(used)
         row.line, row.onClick, row.tip, row.about = nil, nil, nil, nil
@@ -768,7 +769,7 @@ function StepWindow.Draw(state, timers, ride)
             row.count:SetText(count)
             row.count:SetPoint("RIGHT", row, "TOPRIGHT", -PADDING - BOX_ROOM, -middle)
         end
-        row.text:SetWordWrap(count == nil)
+        row.text:SetWordWrap(count == nil or isWrapped == true)
         row.text:SetWidth(width - left - PADDING - BOX_ROOM - (count and row.count:GetStringWidth() + GAP or 0))
         row.text:SetText(text)
         local hasIcon = icon ~= nil and icon ~= ""
@@ -838,7 +839,7 @@ function StepWindow.Draw(state, timers, ride)
         else
             StepWindow.DrawPlace(state, top)
         end
-        StepWindow.AddCurrent(add, state)
+        StepWindow.AddCurrent(add, state, view == "compact")
         top = top + (hasSteps and GAP or 0)
         if #state.following > 0 then
             rule()
@@ -930,18 +931,6 @@ local function isWantedLine(line)
     return not line.isDone or Settings.Get("trackerDone")
 end
 
----@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil): table
----@param state GFGuideState
-function StepWindow.AddCurrent(add, state)
-    for _, step in ipairs(state.steps) do
-        for _, line in ipairs(step.isMain and step.lines or {}) do
-            if isWantedLine(line) then
-                StepWindow.AddLine(add, step, line)
-            end
-        end
-    end
-end
-
 --- Lets counts like "3/8" stand out, in green once they are full.
 ---@param text string
 ---@return string
@@ -964,6 +953,89 @@ local function splitCount(text)
         count, name = text:match("^%s*(%d+/%d+)%s+(.+)$")
     end
     return name or text, count or ""
+end
+
+-- Three dots behind a task: the tooltip has advice for it.
+local MORE_MARK = "  " .. Theme.InlineMedia("more", Theme.colors.hint)
+
+--- A task of the current step, with its count at the right.
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil, count: string|nil, isWrapped: boolean|nil): table
+---@param step GFActiveStep
+---@param line GFStepLine
+---@param mark string  after the text
+---@return Button|table row
+function StepWindow.AddTask(add, step, line, mark)
+    local name, count = splitCount(Theme.WithoutColors(line.text))
+    if count == "" or line.text:find("|T", 1, true) then
+        return StepWindow.AddLine(add, step, line, mark)
+    end
+    local row = add(name .. mark, "body", line.isDone and Theme.guide.muted or Theme.guide.bright, nil, nil,
+        line.isDone and "box-on" or "box", count, true)
+    row.count:SetTextColor(unpack(line.isDone and Theme.guide.done or Theme.guide.accent))
+    row.line = line
+    return row
+end
+
+--- The current step: the tasks before what the guide says about them. A sentence that only repeats them is left at the
+--- enemies it names. The compact view has advice only in the tooltip as long as there is something to do.
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil, count: string|nil, isWrapped: boolean|nil): table
+---@param state GFGuideState
+---@param isCompact boolean
+function StepWindow.AddCurrent(add, state, isCompact)
+    for _, step in ipairs(state.steps) do
+        local lines = step.isMain and step.lines or {}
+        local lastTask, hasOpen, hasAdvice, isCut = 0, false, false, false
+        for i, line in ipairs(lines) do
+            lastTask = line.Toggle and i or lastTask
+            hasOpen = hasOpen or line.Toggle ~= nil and not line.isDone
+            hasAdvice = hasAdvice or line.isHint == true and not line.Toggle
+            isCut = isCut or line.foes ~= nil
+        end
+        local hidesAdvice = isCompact and hasOpen and hasAdvice
+        local about = (isCut or hidesAdvice) and wholeSteps(L.STEP_OF:format(state.step, state.total), { step }) or nil
+        local mark = hidesAdvice and MORE_MARK or ""
+        ---@type GFStepLine[]
+        local later = {}
+        -- Below tasks without a sign it begins where they do.
+        ---@type string|nil
+        local edge
+        local function flush()
+            for _, line in ipairs(later) do
+                if line.foes then
+                    add(line.foes, "note", Theme.guide.muted, edge).about = about
+                else
+                    add(Theme.WithoutColors(line.text), "note", Theme.guide.hint, edge).line = line
+                end
+            end
+            later = {}
+        end
+        -- Advice right below a task belongs to that one.
+        local isBelow = false
+        for i, line in ipairs(lines) do
+            local isAdvice = line.isHint and not line.Toggle
+            if line.Toggle then
+                isBelow = true
+                if isWantedLine(line) then
+                    local row = StepWindow.AddTask(add, step, line, line.isDone and "" or mark)
+                    row.about, edge = about, not row.count:IsShown() and "" or nil
+                    mark = line.isDone and mark or ""
+                end
+            else
+                if isBelow then
+                    flush()
+                end
+                isBelow = isBelow and isAdvice == true
+                if line.foes or isAdvice and i < lastTask and not isBelow then
+                    if line.foes ~= "" and not (isAdvice and hidesAdvice) then
+                        later[#later + 1] = line
+                    end
+                elseif isWantedLine(line) and not (isAdvice and hidesAdvice) then
+                    StepWindow.AddLine(add, step, line)
+                end
+            end
+        end
+        flush()
+    end
 end
 
 --- What runs alongside the current step: a line for each open task. What the guide says about them is in their
@@ -1248,8 +1320,9 @@ end
 ---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil): table
 ---@param step GFActiveStep
 ---@param line GFStepLine
+---@param mark string|nil  after the text
 ---@return Button|table row
-function StepWindow.AddLine(add, step, line)
+function StepWindow.AddLine(add, step, line, mark)
     local role = step.isMain and "body" or "note"
     local isDone = line.isDone and line.Toggle ~= nil
     if line.isHint and not isDone then
@@ -1269,7 +1342,7 @@ function StepWindow.AddLine(add, step, line)
         icon, color = "done", Theme.guide.done
     end
     local box = line.Toggle and (isDone and "box-on" or "box") or nil
-    local row = add((isDone and Theme.WithoutColors(line.text) or withCounts(line.text)), role,
+    local row = add((isDone and Theme.WithoutColors(line.text) or withCounts(line.text)) .. (mark or ""), role,
         isDone and Theme.guide.muted or step.isMain and Theme.guide.bright or Theme.guide.text, icon, color, box)
     row.line = line
     return row
@@ -1302,13 +1375,12 @@ function StepWindow.Refresh()
 end
 
 --- Several windows with the same steps, or several arrows, only get in each other's way: those of
---- the guide addons stay away as long as GuideFusion runs.
+--- the guide addons stay away as long as GuideFusion runs. Their buttons and numbers do where it has own ones.
 function StepWindow.TidyUp()
     for _, source in ipairs(Sources.Available()) do
         source.SetVisible(false, false,
-            not Settings.Get("buttons") or Settings.Get("otherButtons"),
-            not Settings.Get("worldRoute") or Settings.Get("otherPins"),
-            (not Settings.Get("minimapRoute") or Settings.Get("otherPins")) and not StepWindow.isSmall)
+            not Settings.Get("buttons"), not Settings.Get("worldRoute") and not StepWindow.isSmall,
+            not Settings.Get("minimapRoute") and not StepWindow.isSmall)
     end
 end
 Settings.OnChange(StepWindow.Refresh)

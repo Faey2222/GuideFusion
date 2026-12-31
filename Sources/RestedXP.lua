@@ -238,6 +238,38 @@ local function resolveColors(text, rxp)
     end))
 end
 
+--- Orders like "Kill X and Y. Loot them for Z": five words besides the names, and an "and" for some of them. What has
+--- more to say is not taken for one, whatever the language.
+local ORDER_WORDS = 5
+
+--- The names in a sentence that says nothing but whom to kill, and what to loot from them.
+---@param text string  with its colours resolved
+---@param rxp table
+---@return string[]|nil foes  nil if the sentence says more, or something else
+---@return string[]|nil loot
+local function readOrder(text, rxp)
+    local foeColor, lootColor = resolveColors("RXP_ENEMY_", rxp):lower(), resolveColors("RXP_LOOT_", rxp):lower()
+    ---@type string[], string[], boolean
+    local foes, loot, isOrder = {}, {}, foeColor ~= lootColor
+    local rest = text:gsub("|c(%x%x%x%x%x%x%x%x)(.-)|r", function(color, name)
+        local list = color:lower() == foeColor and foes or color:lower() == lootColor and loot or nil
+        if list then
+            list[#list + 1] = strtrim(name)
+        else
+            isOrder = false
+        end
+        return " "
+    end)
+    if not isOrder or #foes == 0 or rest:find("|", 1, true) then
+        return nil, nil
+    end
+    local _, words = rest:gsub("[^ \n.,;:!()]+", "")
+    if words > (#loot > 0 and ORDER_WORDS + math.max(0, #foes + #loot - 2) or #foes) then
+        return nil, nil
+    end
+    return foes, loot
+end
+
 ---@param step table
 ---@param rxp table
 ---@return string|nil
@@ -621,12 +653,54 @@ local function textsOf(rxp, step)
     return texts
 end
 
---- Advice of the guide's author begins in the warning colour. Lines to tick off can do so
---- as well, but those are tasks.
+--- Advice of the guide's author begins in the warning colour, or with a name and goes on in it. Lines to tick off can
+--- do so as well, but those are tasks.
 ---@param element table
 ---@return boolean
 local function isHint(element)
-    return element.textOnly and element.text:find("^%s*|cRXP_WARN_") ~= nil and not lineSign(element) or false
+    if not element.textOnly or lineSign(element) then
+        return false
+    end
+    local text = element.text
+    return text:find("^%s*|cRXP_WARN_") ~= nil
+        or text:find("|cRXP_WARN_", 1, true) ~= nil and strtrim((text:gsub("|c.-|r", ""))) == ""
+end
+
+--- Guides may name things in the plural, so the last letters do not count.
+---@param name string
+---@param tasks string
+---@return boolean
+local function isNamed(name, tasks)
+    return tasks:find(#name >= 8 and name:sub(1, -4) or name, 1, true) ~= nil
+end
+
+--- Whom to kill, if a sentence says nothing else that is not in the tasks below it.
+---@param text string
+---@param rxp table
+---@param tasks string  all tasks of the step
+---@return string|nil
+local function foesOf(text, rxp, tasks)
+    local foes, loot = readOrder(text, rxp)
+    if not foes or not loot or tasks == "" then
+        return nil
+    end
+    for _, name in ipairs(loot) do
+        if not isNamed(name, tasks) then
+            return nil
+        end
+    end
+    ---@type string[]
+    local others = {}
+    for _, name in ipairs(foes) do
+        if not isNamed(name, tasks) then
+            others[#others + 1] = "|c" .. resolveColors("RXP_ENEMY_", rxp) .. name .. "|r"
+        end
+    end
+    -- Without loot it must be them the tasks are about.
+    if #loot == 0 and #others == #foes then
+        return nil
+    end
+    return table.concat(others, ", ")
 end
 
 --- Ticks a line the way a click on RestedXP's own box does.
@@ -657,6 +731,7 @@ local function readLines(rxp, step)
         lines[#lines + 1] = {
             text = each.text, sign = lineSign(element), icon = each.icon, isHint = isHint(element),
             quest = element.tag == "complete" and ns.QuestData.Name(element.questId) or nil,
+            questId = element.tag == "complete" and type(element.questId) == "number" and element.questId or nil,
             isDone = not element.textOnly and (element.completed or element.skip) and true or false,
             -- What the game reports as done cannot be reopened.
             Toggle = not isInfo and function(isDone)
@@ -665,6 +740,17 @@ local function readLines(rxp, step)
                 end
             end or nil,
         }
+    end
+    ---@type string[]
+    local tasks = {}
+    for _, line in ipairs(lines) do
+        tasks[#tasks + 1] = line.Toggle and ns.Theme.WithoutColors(line.text) or nil
+    end
+    local all = table.concat(tasks, "\n")
+    for _, line in ipairs(lines) do
+        if not line.Toggle and not line.isHint and not line.sign then
+            line.foes = foesOf(line.text, rxp, all)
+        end
     end
     return lines
 end
@@ -1029,6 +1115,7 @@ ns.RestedXP = {
     IsRoutePoint = isRoutePoint,
     ReadNodes = readNodes,
     StepText = stepText,
+    ReadOrder = readOrder,
     QuestsOf = questsOf,
 }
 

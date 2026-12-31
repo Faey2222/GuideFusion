@@ -600,7 +600,8 @@ local function linesOf(goals, step)
             local isDone, at = goal.status == "done" or goal.status == "skipped", step or goal.step
             lines[#lines + 1] = {
                 text = text, sign = signOf(goal), icon = ICONS[goal.t], isDone = isDone,
-                quest = goal.objectiveLines and questName(goal) or nil, isHint = goal.t == "note" or nil,
+                quest = goal.objectiveLines and questName(goal) or nil,
+                questId = goal.objectiveLines and type(goal.quest) == "number" and goal.quest or nil, isHint = goal.t == "note" or nil,
                 Toggle = goal.tickable and function(isTicked)
                     if isTicked ~= isDone then
                         ask("Engine", "ToggleGoal", at, goal.index)

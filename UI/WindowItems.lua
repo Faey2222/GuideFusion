@@ -53,6 +53,9 @@ function Window:ItemText()
         end
         lines[#lines + 1] = colored(QuestData.Name(id) or tostring(id), Theme.colors.accent)
     end
+    if report.note then
+        lines[#lines + 1] = "\n" .. colored(L[report.note], Theme.kinds.accept)
+    end
     return table.concat(lines, "\n")
 end
 

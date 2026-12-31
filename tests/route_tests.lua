@@ -260,6 +260,18 @@ assert(find() and find().done == math.ceil(#ids / 2))
 window:ShowCategory("recommended") RunTimers()
 for _, id in ipairs(ids) do DONE[id] = true end
 local _, finished = GF.Advisor.Recommend(source.GetGuides(), PLAYER.level) assert(not find() and finished > 0, "finished guide recommended")
+do -- the last level of a guide still counts, but one that leads on comes first; done is done
+    local I, R, Pr = GF.DungeonIndex, GF.RouteAdapter, GF.Progress
+    local groups, levels, of = I.Groups, R.Levels, Pr.Of
+    local ranges = { ["53-55"] = { 53, 55 }, ["55-56"] = { 55, 56 }, ["54-58"] = { 54, 58 }, ["56-57"] = { 56, 57 }, ["50-56"] = { 50, 56 }, ["59-60"] = { 59, 60 }, ["55-56 done"] = { 55, 56, 9 } }
+    local refs = {} for name in pairs(ranges) do refs[#refs + 1] = { id = name, name = name, group = "x", sourceId = source.id } end
+    I.Groups = function() return { { refs = refs, hasDungeons = false } } end
+    R.Levels = function(ref) return ranges[ref.name][1], ranges[ref.name][2], false end
+    Pr.Of = function(ref) return ranges[ref.name][3] or 0, 10 end
+    local names = {} for i, a in ipairs((GF.Advisor.Recommend(refs, 56))) do names[i] = a.ref.name end
+    I.Groups, R.Levels, Pr.Of = groups, levels, of
+    assert(table.concat(names, " ") == "56-57 54-58 55-56 50-56", table.concat(names, " "))
+end
 window:ShowGuides() for _, row in ipairs(window.list.rows) do assert(row.text ~= best.ref.name or row.isRunning) end
 assert(window.list.rows[#window.list.rows].isHint, "nothing said about guides left out")
 for _, id in ipairs(ids) do DONE[id] = nil end
@@ -447,4 +459,75 @@ do
         assert(found.wx and found.kind == "target")
     end
     print(("  services: %.0f ms"):format(debugprofilestop() - began))
+end
+
+-- merchants where the guide leads anyway: only what is needed and offered there, once for each place
+do
+    local X, N, Trip, Q, L = GF.Supplies, GF.Notice, GF.Trip, GF.QuestData, GF.L
+    -- a merchant with arrows who does not repair, from the real data
+    local seller
+    for _, id in ipairs(Q.Get("Item", 2512, "vendors") or {}) do
+        for area, points in pairs(Q.Get("Npc", id, "spawns") or {}) do
+            local map = Q.MapOf(area)
+            local node = map and points[1][1] > 0 and GF.Geo.NewTarget(map, points[1][1] / 100, points[1][2] / 100, "goal")
+            local friendly = Q.Get("Npc", id, "friendlyToFaction") or ""
+            if node and node.wx and friendly:find(PLAYER.faction == "Horde" and "H" or "A", 1, true) then seller = seller or { id = id, node = node } end
+        end
+    end
+    assert(seller, "nobody sells arrows")
+    for ware, ids in pairs({ arrows = { 2512, 2515, 3030, 11285 }, bullets = { 2516, 2519, 3033, 11284 }, drink = { 159, 1179, 1205, 1708, 1645, 8766 },
+        food = { 117, 2287, 3770, 3771, 4599, 8952 } }) do
+        local many = {} for _, id in ipairs(ids) do many[#many + 1] = (Q.Get("Item", id, "name") or "?") .. " " .. #(Q.Get("Item", id, "vendors") or {}) end
+        print("  " .. ware .. ": " .. table.concat(many, ", "))
+        assert(#(Q.Get("Item", ids[1], "vendors") or {}) > 0, ware)
+    end
+    local kept = { C_Container = C_Container, C_Item = C_Item, UnitClass = UnitClass, UnitLevel = UnitLevel, GetTime = GetTime, GetInventoryItemDurability = GetInventoryItemDurability,
+        GetInventoryItemID = GetInventoryItemID, UnitOnTaxi = UnitOnTaxi, UnitIsDeadOrGhost = UnitIsDeadOrGhost, InCombatLockdown = InCombatLockdown }
+    local own, point, now = Trip.OwnGoal, Trip.PlayerPoint, 50000
+    local greys, free, wear, shots, water, class, weapon, at, onTaxi = 0, 20, 1, 1000, 0, "HUNTER", 2, seller.node, false
+    GetTime = function() return now end
+    C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and 16 or 0 end, GetContainerNumFreeSlots = function(bag) return bag == 0 and free or bag == 4 and 9 or 0, bag == 4 and 1 or 0 end,
+        GetContainerItemInfo = function(_, slot) return slot <= greys and { itemID = 9, quality = 0, stackCount = 1 } or slot == 16 and water > 0 and { itemID = 159, quality = 1, stackCount = water } or slot == 15 and { itemID = 8, quality = 0, hasNoValue = true } or nil end }
+    C_Item = { GetItemInfoInstant = function(id) return id, "", "", "", 1, 2, weapon end, GetItemCount = function() return shots end, GetItemSpell = function(id) return id == 159 and "Drink" or nil end }
+    UnitClass = function() return class, class, 3 end UnitLevel = function() return 12 end
+    GetInventoryItemDurability = function(slot) if slot == 5 then return wear * 100, 100 end end
+    GetInventoryItemID = function(_, slot) return slot == 18 and 2504 or slot == 0 and shots > 0 and 2512 or nil end
+    UnitOnTaxi = function() return onTaxi end UnitIsDeadOrGhost = function() return false end InCombatLockdown = function() return false end
+    Trip.OwnGoal = function() return at end Trip.PlayerPoint = function() return { wx = at.wx + 20, wy = at.wy, instance = at.instance } end
+    local wasSmall = GF.StepWindow.isSmall GF.StepWindow.isSmall = false
+    local function said() return N.frame and N.frame:IsShown() and N.frame.lines[1].text == L.SUPPLY_TITLE and N.frame.lines[3].text or nil end
+    local function look() if N.frame then N.frame:Hide() end X.Look() RunTimers() X.Look() return said() end
+    local function kinds() local all = {} for _, need in ipairs(X.Needs()) do all[#all + 1] = need.kind end return table.concat(all, " ") end
+    water = 20 assert(kinds() == "", kinds()) assert(look() == nil, "a word without a need")
+    water = 0 assert(kinds() == "drink") assert(look() == nil, "a drink alone is not worth it")
+    greys = 1 assert(kinds() == "drink") free = 3 assert(kinds() == "sell drink") free = 20 greys, water = 7, 20 assert(kinds() == "sell")
+    greys = 0 wear = 0.3 shots = 90 assert(kinds() == "repair arrows") weapon = 3 assert(kinds() == "repair bullets") weapon = 19 assert(kinds() == "repair") weapon = 2
+    class = "ROGUE" assert(kinds() == "repair") class = "MAGE" assert(kinds() == "repair") class = "HUNTER"
+    -- what nobody here does is left out, and the way leads to who helps with most of it
+    local function person(id, repairs, off) return { id = id, repairs = repairs, node = { wx = at.wx + off, wy = at.wy, instance = at.instance, title = tostring(id) } } end
+    local met, best = X.Match(X.Needs(), { person(seller.id, false, 40), person(-1, false, 21) }, Trip.PlayerPoint())
+    assert(#met == 1 and met[1].kind == "arrows" and best.title == tostring(seller.id))
+    greys = 9 met, best = X.Match(X.Needs(), { person(-1, false, 21), person(-2, true, 60) }, Trip.PlayerPoint()) assert(#met == 2 and best.title == "-2")
+    met, best = X.Match(X.Needs(), { person(-1, false, 21), person(-3, false, 60) }, Trip.PlayerPoint()) assert(#met == 1 and best.title == "-1")
+    -- not where it does not fit
+    onTaxi = true assert(look() == nil) onTaxi = false GF.StepWindow.isSmall = true assert(look() == nil) GF.StepWindow.isSmall = false
+    GF.Settings.Set("supplies", false) assert(look() == nil) GF.Settings.Set("supplies", true)
+    InCombatLockdown = function() return true end assert(look() == nil) InCombatLockdown = function() return false end
+    Trip.PlayerPoint = function() return { wx = at.wx + 200, wy = at.wy, instance = at.instance } end assert(look() == nil, "too early")
+    Trip.PlayerPoint = function() return { wx = at.wx + 20, wy = at.wy, instance = at.instance } end
+    -- the word itself, once, with the way to somebody
+    local text = assert(look(), "no word at the merchants") print("  " .. text:gsub("\n", " | "))
+    assert(text:find(L.SUPPLY_SELL:format(9), 1, true) and text:find(L.SUPPLY_arrows:format(90), 1, true) and N.frame.left > 10)
+    local led local lead = GF.TargetMenu.LeadTo GF.TargetMenu.LeadTo = function(node) led = node end N.frame.button:Click() assert(led and led.wx) GF.TargetMenu.LeadTo = lead
+    assert(look() == nil, "said twice") now = now + 1300 assert(look(), "never again")
+    -- whoever is at a merchant already needs no word
+    N.frame.lines[1].GetText = N.frame.lines[1].GetText or function(self) return self.text end
+    X.OnMerchant() assert(not N.frame:IsShown(), "still there at the merchant") now = now + 1300 X.OnMerchant() assert(look() == nil, "a word after the visit")
+    now = now + 1300
+    greys = 0 wear, shots = 1, 1000 assert(look() == nil)
+    at = { wx = at.wx + 90000, wy = at.wy, instance = at.instance } greys = 9 assert(look() == nil, "no merchants there")
+    Trip.OwnGoal = function() return nil end assert(look() == nil)
+    for name, was in pairs(kept) do _G[name] = was end UnitOnTaxi, GetInventoryItemDurability, GetInventoryItemID = kept.UnitOnTaxi, kept.GetInventoryItemDurability, kept.GetInventoryItemID
+    Trip.OwnGoal, Trip.PlayerPoint, GF.StepWindow.isSmall = own, point, wasSmall
+    print("merchants on the way: ok")
 end

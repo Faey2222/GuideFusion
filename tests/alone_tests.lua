@@ -61,14 +61,10 @@ local menu = GF.GuideMenu.Rows()
 assert(menu[1].text == GF.L.NO_GUIDES_YET and menu[2].text == GF.L.IDEAL_MENU)
 ForeverDungeonJournal_NS = journal
 if journal then -- its dungeon quests can be started without any other guide addon
-    local refs = GF.Sources.GetGuides() assert(#refs >= 15 and not GF.Sources.HasOthers())
+    local refs = GF.Sources.GetGuides() assert(#refs >= 15)
     for _, ref in ipairs(refs) do assert(ref.sourceId == "journal") end
     local rows = GF.GuideMenu.Rows() assert(rows[#rows].submenu and #rows[#rows].submenu() == #refs)
 end
--- nothing about windows that are not there, whatever was chosen before
-for _, page in ipairs(GF.Settings.PAGES) do for _, group in ipairs(page.groups) do for _, item in ipairs(GF.Settings.Shown(group)) do assert(not item.key:find("^other")) end end end
-GF.Settings.Set("otherButtons", true) GF.Settings.Set("otherPins", true)
-assert(GF.Settings.Get("otherButtons") == false and GF.Settings.Get("otherPins") == false)
 GF.StepWindow.TidyUp()
 
 -- flight points come from the game's data, the known ones from the open flight map

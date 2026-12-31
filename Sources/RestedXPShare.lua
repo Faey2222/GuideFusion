@@ -252,6 +252,7 @@ end
 ---@class GFFoundPlace
 ---@field ahead number       steps between the player and the place, below 0 behind
 ---@field text string|nil    what the player's own guide says there
+---@field brief string|nil   the same in a few names, if that is enough
 ---@field uid number|nil     of the step, in routes made by GuideFusion
 ---@field isSame boolean     false if the player has no such step: then this is the nearest one
 ---@field isMissing boolean|nil  there is not even one nearby
@@ -291,9 +292,13 @@ function Adapter.FindPlace(place)
             mine = entry.step.uid == guide.steps[own.step].stepId and i or mine
         end
         local step = index and route.entries[index].step
+        local text, brief
+        if step and isSame then
+            text, brief = Adapter.StepText({ raw = step.raw })
+        end
         return {
             ahead = index and index - mine or 0, uid = step and step.uid or nil, isSame = isSame, isMissing = not index or nil,
-            text = step and isSame and Adapter.StepText({ raw = step.raw }) or nil,
+            text = text, brief = brief,
         }
     elseif guide.gfroute then
         local current = guide.steps[own.step].stepId
@@ -310,9 +315,13 @@ function Adapter.FindPlace(place)
         end
     end
     local isSame = found ~= nil and found.isSame
+    local text, brief
+    if found and isSame then
+        text, brief = Adapter.StepText({ raw = found.raw })
+    end
     return {
         ahead = theirs - mine, uid = uids[theirs], isSame = isSame,
-        text = found and isSame and Adapter.StepText({ raw = found.raw }) or nil,
+        text = text, brief = brief,
     }
 end
 

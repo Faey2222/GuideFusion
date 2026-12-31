@@ -21,16 +21,20 @@ ns.Settings = Settings
 ---@field unit string|nil
 ---@field needs string|nil               other setting without which this one does nothing
 ---@field needsValue GFSettingValue|nil  value it must have
----@field isForeign boolean|nil           about the windows of other addons, means nothing without them
 
 ---@class GFSettingGroup
 ---@field key string  heading
 ---@field items GFSetting[]
 
+---@class GFSettingTab
+---@field key string
+---@field groups GFSettingGroup[]
+
 ---@class GFSettingPage
 ---@field key string
 ---@field area "ways"|"windows"|"general"  heading in the list of pages
----@field groups GFSettingGroup[]
+---@field groups GFSettingGroup[]  of all tabs, if it has some
+---@field tabs GFSettingTab[]|nil
 ---@field items GFSetting[]|nil  all values of the page, filled below
 
 ---@param key string
@@ -61,13 +65,6 @@ local function under(parent, item, value)
     return item
 end
 
---- What stays of the windows of other addons.
----@param key string
----@return GFSetting
-local function foreign(key)
-    return { key = key, kind = "switch", default = false, isForeign = true }
-end
-
 --- Not a value but something to do, offered beside the settings.
 ---@param key string
 ---@return GFSetting
@@ -75,19 +72,26 @@ local function action(key)
     return { key = key, kind = "action" }
 end
 
--- Each page consists of groups with a heading.
+-- Each page consists of groups with a heading. What would not fit on one page is split into tabs.
 ---@type GFSettingPage[]
 Settings.PAGES = {
-    { key = "route", area = "ways", groups = {
-        { key = "walking", items = {
-            { key = "wayStyle", kind = "choice", default = "roads", choices = { "roads", "fast" } },
+    { key = "route", area = "ways", tabs = {
+        { key = "line", groups = {
+            { key = "line", items = {
+                { key = "lineStyle", kind = "choice", default = "line", choices = { "line", "dots", "sparkle" } },
+                { key = "lineColor", kind = "color", default = "cyan", choices = { "cyan", "gold", "green", "pink", "white" } },
+                number("lineWidth", 2.5, 2, 8, 0.5), number("lineShadow", 70, 0, 100, 5, "%"), switch("flow", true),
+            } },
         } },
-        { key = "line", items = {
-            { key = "lineStyle", kind = "choice", default = "line", choices = { "line", "dots", "sparkle" } },
-            { key = "lineColor", kind = "color", default = "cyan", choices = { "cyan", "gold", "green", "pink", "white" } },
-            number("lineWidth", 2.5, 2, 8, 0.5), number("lineShadow", 70, 0, 100, 5, "%"), switch("flow", true),
+        { key = "later", groups = {
+            { key = "later", items = { number("legsAhead", 5, 0, 8, 1), number("laterAlpha", 55, 20, 100, 5, "%") } },
         } },
-        { key = "later", items = { number("legsAhead", 5, 0, 8, 1), number("laterAlpha", 55, 20, 100, 5, "%") } },
+        { key = "travel", groups = {
+            { key = "walking", items = {
+                { key = "wayStyle", kind = "choice", default = "roads", choices = { "roads", "fast" } },
+            } },
+            { key = "flight", items = { switch("flightAuto", false) } },
+        } },
     } },
     { key = "minimap", area = "ways", groups = {
         { key = "ways", items = {
@@ -95,7 +99,6 @@ Settings.PAGES = {
             under("minimapRoute", number("minimapSize", 100, 50, 200, 10, "%")),
             under("minimapRoute", number("minimapAlpha", 100, 20, 100, 5, "%")),
         } },
-        { key = "button", items = { switch("minimapButton", true) } },
     } },
     { key = "world", area = "ways", groups = {
         { key = "ways", items = {
@@ -103,8 +106,6 @@ Settings.PAGES = {
             under("worldRoute", number("worldSize", 100, 50, 200, 10, "%")),
             under("worldRoute", number("worldAlpha", 100, 20, 100, 5, "%")),
         } },
-        { key = "flight", items = { switch("flightAuto", false) } },
-        { key = "behaviour", items = { foreign("otherPins") } },
     } },
     { key = "arrow", area = "ways", groups = {
         { key = "shown", items = {
@@ -119,62 +120,82 @@ Settings.PAGES = {
             under("arrow", switch("arrowCombat", false)), under("arrow", switch("arrowLock", false)),
         } },
     } },
-    { key = "tracker", area = "windows", groups = {
-        { key = "shown", items = {
-            switch("tracker", true),
-            under("tracker", { key = "trackerView", kind = "choice", default = "full",
-                choices = { "full", "compact", "ultra" } }),
-            under("trackerView", number("trackerList", 200, 80, 500, 10), "full"),
-            under("trackerView", number("trackerNext", 2, 0, 6, 1), "compact"),
+    { key = "tracker", area = "windows", tabs = {
+        { key = "shown", groups = {
+            { key = "shown", items = {
+                switch("tracker", true),
+                under("tracker", { key = "trackerView", kind = "choice", default = "full",
+                    choices = { "full", "compact", "ultra" } }),
+                under("trackerView", number("trackerList", 200, 80, 500, 10), "full"),
+                under("trackerView", number("trackerNext", 2, 0, 6, 1), "compact"),
+            } },
+            { key = "content", items = {
+                under("tracker", switch("trackerDone", true)), under("tracker", switch("trackerTimers", true)),
+            } },
         } },
-        { key = "content", items = {
-            under("tracker", switch("trackerDone", true)), under("tracker", switch("trackerTimers", true)),
+        { key = "size", groups = {
+            { key = "size", items = {
+                under("tracker", number("trackerWidth", 290, 220, 460, 10)),
+                under("tracker", number("trackerSize", 100, 60, 160, 5, "%")),
+                under("tracker", number("trackerText", 100, 80, 150, 5, "%")),
+                under("tracker", { key = "trackerGrow", kind = "choice", default = "growUp",
+                    choices = { "growDown", "growUp" } }),
+                under("tracker", switch("trackerLimit", true)),
+                under("trackerLimit", number("trackerMax", 500, 240, 900, 10)),
+            } },
+            { key = "look", items = { under("tracker", number("trackerAlpha", 85, 0, 100, 5, "%")) } },
         } },
-        { key = "behaviour", items = {
-            under("tracker", switch("trackerDungeon", true)),
-            under("tracker", switch("trackerCombat", false)), under("tracker", switch("trackerLock", false)),
+        { key = "behaviour", groups = {
+            { key = "behaviour", items = {
+                under("tracker", switch("trackerDungeon", true)),
+                under("tracker", switch("trackerCombat", false)), under("tracker", switch("trackerLock", false)),
+            } },
         } },
-    } },
-    { key = "trackerLook", area = "windows", groups = {
-        { key = "size", items = {
-            under("tracker", number("trackerWidth", 290, 220, 460, 10)),
-            under("tracker", number("trackerSize", 100, 60, 160, 5, "%")),
-            under("tracker", number("trackerText", 100, 80, 150, 5, "%")),
-            under("tracker", { key = "trackerGrow", kind = "choice", default = "growUp",
-                choices = { "growDown", "growUp" } }),
-            under("tracker", switch("trackerLimit", true)),
-            under("trackerLimit", number("trackerMax", 500, 240, 900, 10)),
-        } },
-        { key = "look", items = { under("tracker", number("trackerAlpha", 85, 0, 100, 5, "%")) } },
     } },
     { key = "buttons", area = "windows", groups = {
         { key = "shown", items = {
             switch("buttons", true), under("buttons", number("buttonsSize", 100, 60, 200, 5, "%")),
             under("buttons", switch("buttonsLock", false)),
         } },
-        { key = "behaviour", items = { foreign("otherButtons") } },
     } },
-    { key = "party", area = "windows", groups = {
-        { key = "shown", items = {
-            switch("partyWindow", true),
-            under("partyWindow", { key = "partyView", kind = "choice", default = "full", choices = { "full", "compact", "ultra" } }),
-            under("partyWindow", number("partySize", 100, 60, 160, 5, "%")),
-            under("partyWindow", number("partyText", 100, 80, 150, 5, "%")),
-            under("partyWindow", switch("partyLock", false)),
+    { key = "party", area = "windows", tabs = {
+        { key = "window", groups = {
+            { key = "shown", items = {
+                switch("partyWindow", true),
+                under("partyWindow", { key = "partyView", kind = "choice", default = "full",
+                    choices = { "full", "compact", "ultra" } }),
+            } },
+            { key = "size", items = {
+                under("partyWindow", number("partySize", 100, 60, 160, 5, "%")),
+                under("partyWindow", number("partyText", 100, 80, 150, 5, "%")),
+                under("partyWindow", { key = "partyGrow", kind = "choice", default = "growUp",
+                    choices = { "growDown", "growUp" } }),
+            } },
+            { key = "behaviour", items = {
+                under("partyWindow", switch("partyPause", true)), under("partyWindow", switch("partyLock", false)),
+            } },
         } },
-        { key = "behaviour", items = {
-            under("partyWindow", switch("partyPause", true)), switch("partyShare", true), switch("partyWait", true), switch("partyCompany", true),
-            under("partyCompany", switch("partyCompanyAuto", false)),
+        { key = "together", groups = {
+            { key = "together", items = {
+                switch("partyShare", true), switch("partyWait", true), switch("partyCompany", true),
+                under("partyCompany", switch("partyCompanyAuto", false)),
+            } },
         } },
     } },
     { key = "window", area = "windows", groups = {
         { key = "behaviour", items = {
             switch("follow", true), switch("openOnLogin", false), switch("windowCombat", false),
-            switch("itemPopup", true), switch("journalRoute", true),
         } },
-        { key = "look", items = {
-            switch("motion", true), number("windowAlpha", 100, 40, 100, 5, "%"), action("windowSize"), action("setup"),
-        } },
+        { key = "look", items = { number("windowAlpha", 100, 40, 100, 5, "%"), action("windowSize") } },
+    } },
+    { key = "general", area = "general", groups = {
+        { key = "addon", items = { switch("motion", true), switch("minimapButton", true), action("setup") } },
+    } },
+    { key = "notices", area = "general", groups = {
+        { key = "notices", items = { switch("itemPopup", true), switch("supplies", true) } },
+    } },
+    { key = "others", area = "general", groups = {
+        { key = "journal", items = { switch("journalRoute", true) } },
     } },
     { key = "sound", area = "general", groups = {
         { key = "sounds", items = {
@@ -188,6 +209,14 @@ Settings.PAGES = {
 local byKey = {}
 for _, page in ipairs(Settings.PAGES) do
     page.items = {}
+    if page.tabs then
+        page.groups = {}
+        for _, tab in ipairs(page.tabs) do
+            for _, group in ipairs(tab.groups) do
+                page.groups[#page.groups + 1] = group
+            end
+        end
+    end
     for _, group in ipairs(page.groups) do
         for _, item in ipairs(group.items) do
             if item.kind ~= "action" then
@@ -220,26 +249,12 @@ local function isValid(item, value)
     return true
 end
 
---- The settings of a group that mean something with the addons that are there.
----@param group GFSettingGroup
----@return GFSetting[]
-function Settings.Shown(group)
-    ---@type GFSetting[]
-    local shown = {}
-    for _, item in ipairs(group.items) do
-        if not item.isForeign or ns.Sources.HasOthers() then
-            shown[#shown + 1] = item
-        end
-    end
-    return shown
-end
-
 ---@param key string
 ---@return any  the default if nothing valid is stored
 function Settings.Get(key)
     local item = byKey[key]
     local stored = GuideFusionDB.settings and GuideFusionDB.settings[key]
-    if isValid(item, stored) and (not item.isForeign or ns.Sources.HasOthers()) then
+    if isValid(item, stored) then
         return stored
     end
     return item.default

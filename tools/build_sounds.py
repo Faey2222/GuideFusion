@@ -14,6 +14,8 @@ import soundfile
 
 SOUNDS = Path(__file__).resolve().parent.parent / "Sounds"
 RATE = 44100
+# Twice the strengths below, which were set by ear but too quiet beside the sounds of the game. The strongest is at 0.44.
+LOUDNESS = 2
 Wave = np.ndarray
 NOTES = {name: 440 * 2 ** (step / 12) for name, step in {
     "D4": -7, "G4": -2, "A4": 0, "B4": 2, "C5": 3, "D5": 5, "E5": 7, "F#5": 9, "G5": 10, "G#5": 11,
@@ -78,7 +80,7 @@ def room(wave: Wave, length: float = 0.5, share: float = 0.16) -> Wave:
 def save(name: str, wave: Wave, peak: float) -> None:
     fade = np.minimum(1, np.arange(len(wave))[::-1] / (0.02 * RATE))
     wave = wave * (fade[:, None] if wave.ndim == 2 else fade)
-    soundfile.write(SOUNDS / f"{name}.ogg", wave / np.max(np.abs(wave)) * peak, RATE, format="OGG", subtype="VORBIS")
+    soundfile.write(SOUNDS / f"{name}.ogg", wave / np.max(np.abs(wave)) * peak * LOUDNESS, RATE, format="OGG", subtype="VORBIS")
 
 
 def main() -> None:

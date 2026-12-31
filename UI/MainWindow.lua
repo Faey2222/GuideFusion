@@ -20,7 +20,7 @@ local Window = {
     wholeJourney = false,
     ---@type "zone"|"continent"|"world"|"tree"
     view = "zone",
-    ---@type "guides"|"stations"|"dungeons"|"items"|"route"|"settings"
+    ---@type "guides"|"stations"|"dungeons"|"items"|"route"|"settings"|"news"
     mode = "guides",
     ---@type GFDungeonWish
     wish = "any",
@@ -45,7 +45,7 @@ local Window = {
 }
 ns.MainWindow = Window
 
----@alias GFArea "library"|"route"|"settings"|"map"
+---@alias GFArea "library"|"route"|"settings"|"news"|"map"
 
 local RAIL_WIDTH, SIDE_WIDTH, BROWSE_WIDTH, DETAIL_WIDTH = 84, 212, 534, 370
 local LIST_WIDTH, MAP_WIDTH = 316, 800
@@ -77,6 +77,7 @@ local SPEEDS = { 1, 2, 5, 10 }
 ---@type table<string, GFArea>
 local AREAS = {
     guides = "library", dungeons = "library", items = "library", stations = "route", route = "route", settings = "settings",
+    news = "news",
 }
 -- What lights up in the rail.
 ---@type table<string, string>
@@ -122,6 +123,7 @@ function Window:Create()
     self:CreateControls()
     self.settings = ns.SettingsPage.New(frame, WINDOW_WIDTH - RAIL_WIDTH - SIDE_WIDTH - WIDE * 2, WINDOW_HEIGHT - PAGE_TOP - PADDING)
     self.settings.frame:SetPoint("TOPLEFT", RAIL_WIDTH + SIDE_WIDTH + WIDE, -PAGE_TOP)
+    self:PlaceNews(self.settings.width, WINDOW_HEIGHT - PAGE_TOP - PADDING, RAIL_WIDTH + SIDE_WIDTH + WIDE, PAGE_TOP)
     self:Arrange()
     self:ApplySettings()
     Settings.OnChange(function() self:ApplySettings() end)
@@ -290,7 +292,7 @@ function Window:CreateRail()
     rule:SetWidth(RAIL_RULE)
     rule:SetPoint("TOP", 0, -tools + RAIL_GAP / 2)
     self:CreateRailButton("items", "bag", L.ITEMS_TITLE, tools, function() self:ShowItems() end)
-    self:CreateRailButton("place", "pin", L.FIND_PLACE, bottom - RAIL_ROW * 2, function() ns.TargetMenu.Show() end)
+    self:CreateRailButton("news", "rows", L.NEWS, bottom - RAIL_ROW * 2, function() self:ShowNews() end)
     self:CreateRailButton("settings", "gear", L.SETTINGS, bottom - RAIL_ROW, function() self:ShowSettings() end)
 end
 
@@ -564,7 +566,7 @@ function Window:Arrange()
     end
     self.area = area
     local isMap, isLibrary = area == "map" or area == "route", area == "library"
-    local isSide, isRoute = isLibrary or area == "settings", area == "route"
+    local isSide, isRoute = isLibrary or area == "settings" or area == "news", area == "route"
     self.modeTabs.frame:SetShown(area ~= "map")
     self.brand:SetShown(area ~= "map")
     self.railGround:SetShown(area ~= "map")
@@ -591,6 +593,9 @@ function Window:Arrange()
     end
     if area ~= "settings" then
         self.settings:Hide()
+    end
+    if area ~= "news" and self.news then
+        self.news.frame:Hide()
     end
     if area == "route" then
         self.footer:SetPoint("BOTTOMLEFT", RAIL_WIDTH + PADDING, 0)

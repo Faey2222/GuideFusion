@@ -16,9 +16,10 @@ local SERVICES = {
     { key = "stable", flag = "STABLEMASTER" }, { key = "bank", flag = "BANKER" },
     { key = "auction", flag = "AUCTIONEER" }, { key = "spirit", flag = "SPIRIT_HEALER" },
 }
-local INDEX_STEP = 500
+local FRAME_MILLISECONDS = 3
 
 ---@class GFServicePerson
+---@field id number
 ---@field name string
 ---@field title string
 ---@field nodes GFNode[]
@@ -92,7 +93,7 @@ local function sortIn(result, id, flags, side)
             and (service.key ~= "trainer" or trainsPlayer(title))
         if fits then
             local name = QuestData.Get("Npc", id, "name") or "?"
-            person = person or { name = name, title = title or "", nodes = nodesOf(id, name, title) }
+            person = person or { id = id, name = name, title = title or "", nodes = nodesOf(id, name, title) }
             table.insert(result[service.key], person)
         end
     end
@@ -119,7 +120,8 @@ local function prepare(onReady)
     end
     local position = 1
     local function step()
-        for _ = 1, INDEX_STEP do
+        local deadline = debugprofilestop() + FRAME_MILLISECONDS
+        while debugprofilestop() < deadline do
             local id = ids[position]
             if not id then
                 index, isIndexing = result, false
@@ -136,6 +138,37 @@ local function prepare(onReady)
         C_Timer.After(0, step)
     end
     step()
+end
+
+--- All merchants around a place, each at the spot that is closest to it.
+---@param place GFPathPoint|GFNode
+---@param maxYards number
+---@param onFound fun(merchants: GFMerchant[])
+function Services.Near(place, maxYards, onFound)
+    prepare(function()
+        ---@type table<number, GFMerchant>
+        local byId = {}
+        ---@type GFMerchant[]
+        local found = {}
+        for _, key in ipairs({ "vendor", "repair" }) do
+            for _, person in ipairs(index[key]) do
+                local bestYards = maxYards
+                for _, node in ipairs(person.nodes) do
+                    local yards = ns.Journey.Distance(place, node)
+                    if yards and yards <= bestYards then
+                        bestYards = yards
+                        if not byId[person.id] then
+                            byId[person.id] = { id = person.id, node = node, repairs = false }
+                            found[#found + 1] = byId[person.id]
+                        end
+                        byId[person.id].node = node
+                        byId[person.id].repairs = byId[person.id].repairs or key == "repair"
+                    end
+                end
+            end
+        end
+        onFound(found)
+    end)
 end
 
 --- Nearest one on the character's continent.

@@ -69,7 +69,7 @@ local function createToast()
     end)
     frame:SetScript("OnUpdate", function(_, elapsed)
         -- Whoever points at it is still reading.
-        frame.left = frame:IsMouseOver() and TOAST_SECONDS or frame.left - elapsed
+        frame.left = frame:IsMouseOver() and math.max(frame.left, TOAST_SECONDS) or frame.left - elapsed
         if frame.left <= 0 then
             frame:Hide()
         elseif frame.left < FADE_SECONDS then
@@ -137,6 +137,14 @@ end
 ---@param action fun()|nil
 function Notice.Tell(icon, caption, sentence, actionText, action)
     Notice.Announce(icon, caption, "", sentence, false, actionText, action)
+end
+
+--- Keeps the current news on the screen for longer than usual.
+---@param seconds number
+function Notice.Stay(seconds)
+    if toast then
+        toast.left = seconds
+    end
 end
 
 --- Says why something did not work.

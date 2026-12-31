@@ -76,6 +76,13 @@ for _, page in ipairs(S.PAGES) do
         assert(rawget(GF.L, "GROUP_" .. group.key) or GF.L["GROUP_" .. group.key], group.key)
         for _, item in ipairs(group.items) do assert(item.kind ~= "action" or GF.L["DO_" .. item.key], item.key) end
     end
+    -- each tab shows its own part, one at a time
+    for i, tab in ipairs(page.tabs or {}) do
+        assert(rawget(GF.L, "TAB_" .. tab.key) or GF.L["TAB_" .. tab.key] ~= "TAB_" .. tab.key, tab.key)
+        if i == 1 then assert(body.sheets[tab.key]:IsShown(), "opens at the first") end
+        body.tabs.buttons[tab.key]:Click() assert(body.tabs.buttons[tab.key].isSelected)
+        for key, sheet in pairs(body.sheets) do assert(sheet:IsShown() == (key == tab.key), key) end
+    end
     if page.key == "route" then S.Set("lineStyle", "dots") S.Set("lineStyle", "line") end
     W.settings.reset:Click()
     for _, item in ipairs(page.items) do assert(S.Get(item.key) == item.default, item.key) end
@@ -144,6 +151,12 @@ do
     WorldMapFrame.GetPinFrameLevelsManager = function() return { GetFrameLevelStart = function(_, kind) assert(kind == "PIN_FRAME_LEVEL_AREA_POI") return 2300 end } end
     S.Set("worldSize", 110) O.DrawWorldMap() n, low = signs() assert(n > 0 and low > 2300 and low < 2310)
     WorldMapFrame.GetPinFrameLevelsManager = nil S.Set("worldSize", 100) O.DrawWorldMap()
+end
+do -- paused the world map is empty as well, only the way to the corpse stays
+    local lines = drawn(canvas) assert(lines > 0)
+    GF.StepWindow.isSmall = true O.DrawWorldMap() assert(drawn(canvas) == 0, "the world map still shows the way")
+    local corpse = T.corpse T.corpse = {} O.DrawWorldMap() assert(drawn(canvas) > 0) T.corpse = corpse
+    GF.StepWindow.isSmall = false O.DrawWorldMap() assert(drawn(canvas) == lines, "the way does not come back")
 end
 S.Set("worldRoute", false) RunTimers() O.DrawWorldMap() assert(drawn(canvas) == 0)
 S.Set("minimapRoute", false) RunTimers() O.DrawMinimap() assert(drawn(Minimap) == 0)
@@ -498,7 +511,7 @@ do
     end end
     assert(-SW.frame.meta.points[1][5] > rowsEnd)
 end
--- paused: the title is left, arrow and minimap are empty, also those of RestedXP
+-- paused: the title is left, arrow and maps are empty, also those of RestedXP
 do
     local F, A = SW.frame, GF.Arrow
     for _, view in ipairs({ "full", "compact", "ultra" }) do
@@ -686,6 +699,23 @@ do
         open.isDone = true S.Set("trackerView", "compact") SW.signature = nil SW.Read() assert(not side.frame:IsShown())
         source.GetState = usual S.Set("trackerView", "full") SW.signature = nil SW.Read()
     end
+    -- the current step: tasks first, then the enemies, then advice; the compact view keeps that for the tooltip
+    do
+        local usual = source.GetState
+        local order, advice = { text = "Kill Rex", foes = "Rex, Old Rex", isDone = false }, { text = "They sleep at night", isHint = true, isDone = false }
+        local bones, scales = { text = "Bones: 6/8", isDone = false, Toggle = function() end }, { text = "Scales: 8/8", isDone = true, Toggle = function() end }
+        local own = { { text = "Go there", isDone = false }, order, advice, bones, scales }
+        source.GetState = function(ahead) local s = real(ahead) s.steps = { { index = s.step, isMain = true, lines = own } } return s end
+        local function shown() local all = {} for _, r in ipairs(SW.rows) do if r:IsShown() and not r.isSide and r.line ~= nil or r:IsShown() and r.text.text == "Rex, Old Rex" then all[#all + 1] = r.text.text .. (r.count:IsShown() and "=" .. r.count.text or "") end end return table.concat(all, "|") end
+        S.Set("trackerView", "full") SW.signature = nil SW.Read() assert(shown() == "Go there|Bones=6/8|Scales=8/8|Rex, Old Rex|They sleep at night", shown())
+        assert(table.concat(row("Bones").about, "|"):find("Kill Rex", 1, true))
+        S.Set("trackerView", "compact") SW.Read() assert(shown():find("^Go there|Bones  |T[^|]+|t=6/8|Scales=8/8|Rex, Old Rex$"), shown())
+        bones.isDone = true SW.signature = nil SW.Read() assert(shown():find("They sleep at night", 1, true), "advice is lost without a task") bones.isDone = false
+        S.Set("trackerView", "ultra") SW.Read() assert(row("Go there") and not row("Kill Rex"))
+        -- advice right below a task stays there
+        own = { bones, advice, scales } S.Set("trackerView", "full") SW.signature = nil SW.Read() assert(shown() == "Bones=6/8|They sleep at night|Scales=8/8", shown())
+        source.GetState = usual SW.signature = nil SW.Read()
+    end
     -- above the window, below it at the upper end of the screen
     local points = { F:GetPoint() } many = 2
     F:ClearAllPoints() F:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 300, 200) SW.signature = nil SW.Read() assert(side.side == "TOP" and side:Above() > 40)
@@ -756,10 +786,10 @@ do
 end
 UnitName = function() return "Zalazane" end AB.frame.scripts.OnEvent(AB.frame, "PLAYER_TARGET_CHANGED") assert(AB.buttons[2].icon.file == "portrait:target")
 SW.TidyUp() assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) AB.Read() assert(shownRows(AB.buttons) == 2)
-S.Set("otherButtons", true) assert(RXPNS.activeItemWindow.frame:GetParent() == UIParent) S.Set("otherButtons", false)
+S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() == UIParent) S.Set("buttons", true)
 -- in combat nothing locked is touched, afterwards it catches up
 MOCK_COMBAT = true item:Hide() AB.Read() assert(shownRows(AB.buttons) == 2)
-S.Set("otherButtons", true) assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) S.Set("otherButtons", false)
+S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) S.Set("buttons", true)
 MOCK_COMBAT = false AB.Read() assert(shownRows(AB.buttons) == 1 and AB.buttons[1]:GetAttribute("item") == nil)
 S.Set("buttons", false) AB.Read() assert(not AB.frame:IsShown()) S.Set("buttons", true)
 
@@ -792,6 +822,7 @@ do
     fire("TAXIMAP_OPENED") RunTimers() assert(tick) tick()
     local mark = GF.FlightMark.frame
     assert(mark and mark:IsShown() and mark:GetParent() == right and mark.label.text == "Camp Taurajo" and mark.mouse == false, "not marked")
+    GF.StepWindow.isSmall = true tick() assert(not mark:IsShown(), "marked while paused") GF.StepWindow.isSmall = false tick() assert(mark:IsShown())
     do -- nothing takes off by itself unless the player wants it, and then only once, in time, with the money and without Shift
         local flown, shift, money, now = {}, false, 100, GetTime
         local oldShift, oldCost, oldMoney = IsShiftKeyDown, TaxiNodeCost, GetMoney
@@ -799,6 +830,7 @@ do
         local function open(later) flown = {} fire("TAXIMAP_OPENED") if later then GetTime = function() return now() + later end end tick() tick() GetTime = now return #flown end
         assert(S.Get("flightAuto") == false and open() == 0, "took off by itself")
         S.Set("flightAuto", true) assert(open() == 1 and flown[1] == 3) assert(open(10) == 0, "much too late")
+        GF.StepWindow.isSmall = true assert(open() == 0, "took off while paused") GF.StepWindow.isSmall = false
         money = 10 assert(open() == 0) money = 100 shift = true assert(open() == 0) shift = false
         S.Set("flightAuto", false) assert(open() == 0) TakeTaxiNode, IsShiftKeyDown, TaxiNodeCost, GetMoney = nil, oldShift, oldCost, oldMoney
         fire("TAXIMAP_OPENED") tick()
@@ -1028,12 +1060,12 @@ do
     local other = CreateFrame("Button")
     local getCanvas = WorldMapFrame.GetCanvas
     WorldMapFrame.GetCanvas = function() return { GetChildren = function() return other, line end } end
-    S.Set("worldRoute", true) S.Set("minimapRoute", true) S.Set("otherPins", false) SW.TidyUp()
+    S.Set("worldRoute", true) S.Set("minimapRoute", true) SW.TidyUp()
     assert(removed.world > 0 and removed.minimap > 0 and line:GetAlpha() == 0 and other:GetAlpha() == 1)
     removed.world, removed.minimap = 0, 0
     S.Set("minimapRoute", false) assert(removed.world > 0 and removed.minimap == 0)
-    S.Set("otherPins", true) removed.world = 0 SW.TidyUp() assert(removed.world == 0)
-    S.Set("otherPins", false) S.Set("minimapRoute", true)
+    S.Set("worldRoute", false) removed.world = 0 SW.TidyUp() assert(removed.world == 0)
+    S.Set("worldRoute", true) S.Set("minimapRoute", true)
     WorldMapFrame.GetCanvas, LibStub = getCanvas, stub
 end
 -- both arrows
@@ -1111,6 +1143,21 @@ end
 -- the logo stands in every area but the small view
 for _, key in ipairs({ "guides", "stations", "dungeons", "settings" }) do W.modeTabs.buttons[key]:Click() RunTimers() assert(W.brand:IsShown(), "no logo in " .. key) end
 W.modeTabs.buttons.guides:Click() RunTimers()
+do -- what the versions brought: every one can be read to its end
+    W.modeTabs.buttons.news:Click() RunTimers() local page, notes = W.news, GF.ReleaseNotes
+    assert(not W.modeTabs.buttons.place and W.modeTabs.buttons.news.isSelected and W.area == "news" and page.frame:IsShown())
+    assert(W.pageTitle:IsShown() and W.pageTitle:GetText() == GF.L.NEWS_TITLE:format(notes[1].version) and #W.side.rows == #notes + 1)
+    assert(not W.search:IsShown() and not W.list.frame:IsShown() and not W.detail.frame:IsShown() and not W.footer:IsShown() and not W.settings.frame:IsShown())
+    for i, release in ipairs(notes) do
+        W.side.rows[i + 1].onClick() local sheet = page.sheets[release.version]
+        assert(sheet:IsShown() and page.offset == 0 and sheet.height > 40, release.version)
+        page:ScrollTo(99999) assert(page.offset == math.max(0, sheet.height - page.height) and page.bar.frame:IsShown() == (sheet.height > page.height))
+    end
+    W:ShowNews(notes[1]) page.frame.scripts.OnMouseWheel(page.frame, -1) assert(page.offset > 0) page.frame.scripts.OnMouseWheel(page.frame, 1) assert(page.offset == 0)
+    W.modeTabs.buttons.settings:Click() RunTimers() assert(not page.frame:IsShown() and W.settings.frame:IsShown())
+    W.modeTabs.buttons.news:Click() W:SetCompact(true) RunTimers() assert(not page.frame:IsShown()) W:SetCompact(false) RunTimers()
+    W.modeTabs.buttons.news:Click() assert(page.frame:IsShown()) W.modeTabs.buttons.guides:Click() RunTimers() assert(not page.frame:IsShown() and W.search:IsShown())
+end
 -- every setting explains itself
 for _, page in ipairs(S.PAGES) do for _, group in ipairs(page.groups) do for _, item in ipairs(group.items) do
     assert(rawget(GF.L, "SET_" .. item.key .. "_HINT") or GF.L["SET_" .. item.key .. "_HINT"], "no explanation for " .. item.key)

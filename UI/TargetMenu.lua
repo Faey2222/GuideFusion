@@ -28,6 +28,8 @@ local function lead(target, kind)
     ns.Notice.Announce("pin", L.TARGET .. (kind and "  ·  " .. kind or ""), target.title, not isNamed and zone or nil)
 end
 
+TargetMenu.LeadTo = lead
+
 --- Leads to a point the player clicked on a map.
 ---@param map number
 ---@param x number  0..1

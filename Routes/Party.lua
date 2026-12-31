@@ -33,6 +33,7 @@ ns.Party = Party
 ---@field tasks number
 ---@field have number|nil      of what the step wants collected or killed
 ---@field need number|nil
+---@field counts GFMemberCount[]|nil  the same for each objective, not known from older versions
 ---@field experience GFExperience|nil  only from those who share it and can still rise
 ---@field figures GFFigures|nil  the exact numbers, not known from older versions
 ---@field goal GFMemberGoal|nil  where their guide leads
@@ -40,6 +41,12 @@ ns.Party = Party
 ---@field tellsExperience boolean|nil  their GuideFusion tells it, or that there is nothing to tell
 ---@field problems string[]|nil  what they lack for the shared step
 ---@field answer { share: string, state: string }|nil
+
+---@class GFMemberCount
+---@field quest number
+---@field objective number  its place in the quest
+---@field have number
+---@field need number
 
 ---@class GFExperience
 ---@field share number   0..1, how much of the level is done
@@ -68,6 +75,8 @@ local GREET_AGAIN = { 10, 30, 60, 120, 300 }
 local BUILD_MILLISECONDS = 9
 -- Experience changes with every kill, so it is only told now and then.
 local EXPERIENCE_SECONDS = 5
+-- More objectives than this in one step nobody could read in the group window.
+local MAX_COUNTS = 6
 
 ---@type table<string, GFPartyMember>  also those who are offline for a moment
 local known = {}
@@ -203,7 +212,7 @@ local function greet(wantsAnswer)
 end
 
 ---@type string|nil, string|nil  progress as last sent
-local told, toldCount
+local told, toldCount, toldCounts
 ---@type string|nil, string|nil
 local toldExperience, toldFigures
 local experienceAt = 0
@@ -232,7 +241,7 @@ Wire.On("H", function(sender, text)
     end
     member.hasAddon, member.hasData, member.level = true, data == "1", tonumber(level) or member.level
     if wants == "1" then
-        told, toldCount, toldExperience, toldFigures = nil, nil, nil, nil -- a newcomer needs the place again as well
+        told, toldCount, toldCounts, toldExperience, toldFigures = nil, nil, nil, nil, nil -- a newcomer needs the place again as well
         Party.newcomers = Party.newcomers + 1
         C_Timer.After(GREET_SECONDS, function() greet(false) end)
     end
@@ -577,6 +586,30 @@ local function countTasks()
     return done, total, have, need
 end
 
+--- What the current step wants collected or killed, each as "quest,objective,have,need". The others name it in their
+--- own language.
+---@return string  "-" if there is nothing, or something nobody could name
+local function writeCounts()
+    local ref = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    local state = source and source.GetState(0)
+    ---@type string[]
+    local parts = {}
+    for _, step in ipairs(state and state.steps or {}) do
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            local have, need = line.text:gsub("|T.-|t", ""):match("%f[%d](%d+)/(%d+)%f[%D]")
+            if line.Toggle and have then
+                local index = line.questId and ns.QuestData.ObjectiveIn(line.questId, line.text)
+                if not index or #parts == MAX_COUNTS then
+                    return "-"
+                end
+                parts[#parts + 1] = ("%d,%d,%d,%d"):format(line.questId, index, math.min(tonumber(have) or 0, tonumber(need) or 0), tonumber(need) or 0)
+            end
+        end
+    end
+    return #parts > 0 and table.concat(parts, ";") or "-"
+end
+
 --- The player's experience in thousandths of the level, "-" if there is nothing to tell.
 ---@return string
 local function writeExperience()
@@ -623,11 +656,11 @@ function Party.Tell()
     if not hasListener then
         return
     end
-    local text, count = "-", "0;0"
+    local text, count, counts = "-", "0;0", "-"
     local place = Settings.Get("partyShare") and Adapter.Place()
     if place then
         local done, total, have, need = countTasks()
-        count = ("%d;%d"):format(have, need)
+        count, counts = ("%d;%d"):format(have, need), writeCounts()
         text = ("%s;%d;%d;%s;%d;%d;%d;%d"):format(place.guide, place.chapter, place.line, place.mark, place.step, place.total, done, total)
     end
     if text ~= told and Wire.Send("P", text) then
@@ -635,6 +668,9 @@ function Party.Tell()
     end
     if count ~= (toldCount or "0;0") and Wire.Send("O", count) then
         toldCount = count
+    end
+    if counts ~= (toldCounts or "-") and Wire.Send("C", counts) then
+        toldCounts = counts
     end
     tellExperience()
 end
@@ -673,6 +709,23 @@ Wire.On("O", function(sender, text)
         member.have, member.need = tonumber(have), tonumber(need)
         Party.Changed()
     end
+end)
+
+Wire.On("C", function(sender, text)
+    local member = Party.MemberOf(sender)
+    if not member then
+        return
+    end
+    ---@type GFMemberCount[]
+    local counts = {}
+    for part in text:gmatch("[^;]+") do
+        local quest, objective, have, need = part:match("^(%d%d?%d?%d?%d?%d?%d?),(%d%d?),(%d%d?%d?%d?%d?),(%d%d?%d?%d?%d?)$")
+        if quest and #counts < MAX_COUNTS then
+            counts[#counts + 1] = { quest = tonumber(quest), objective = tonumber(objective), have = tonumber(have), need = tonumber(need) }
+        end
+    end
+    member.counts = #counts > 0 and counts or nil
+    Party.Changed()
 end)
 
 Wire.On("P", function(sender, text)
@@ -724,7 +777,7 @@ function Party.OnEvent(event, unit)
     if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
         isGreetPending = true
         C_Timer.After(GREET_SECONDS, function()
-            isGreetPending, told, toldCount, toldExperience, toldFigures = false, nil, nil, nil, nil
+            isGreetPending, told, toldCount, toldCounts, toldExperience, toldFigures = false, nil, nil, nil, nil, nil
             tries, greetAt = 0, GetTime()
             greet(true)
         end)

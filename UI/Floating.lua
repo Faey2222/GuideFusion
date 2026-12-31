@@ -59,6 +59,18 @@ function Floating.HasPlace(frame)
     return GuideFusionDB.floating ~= nil and GuideFusionDB.floating[frame.placeKey] ~= nil
 end
 
+--- Holds the edge that stays where it is. A frame that sits on another one until it is dragged away gets no place of
+--- its own by that.
+---@param frame Frame|table
+local function settle(frame)
+    if frame.docks and not Floating.HasPlace(frame) then
+        frame.dockX = nil
+        holdEdge(frame)
+    else
+        store(frame, frame.placeKey)
+    end
+end
+
 --- Ends dragging and remembers the place.
 ---@param frame Frame|table
 function Floating.Drop(frame)
@@ -108,7 +120,7 @@ end
 function Floating.SetGrowth(frame, isUp)
     if (frame.growsUp or false) ~= isUp then
         frame.growsUp = isUp
-        store(frame, frame.placeKey)
+        settle(frame)
     end
 end
 
@@ -141,6 +153,6 @@ function Floating.Reset(frame)
     frame.dockX = nil
     restore(frame, frame.placeKey, frame.placeDefault)
     if frame.growsUp then
-        store(frame, frame.placeKey) -- the default place is one for the upper edge
+        settle(frame) -- the default place is one for the upper edge
     end
 end
