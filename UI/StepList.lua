@@ -18,7 +18,7 @@ ns.StepList = List
 
 local PADDING, NUMBER_WIDTH, ROW_GAP, LINE_GAP = 14, 26, 11, 3
 local ICON, ICON_ROOM = 12, 18
-local CAPTION_HEIGHT = 26
+local CAPTION_HEIGHT, TEXT_SIZE = 26, 12
 -- What is not up now steps back, also where the guide colours its text itself.
 local IDLE_ALPHA, PASSED_ALPHA = 0.85, 0.5
 
@@ -141,10 +141,14 @@ end
 ---@return number height
 function List:FillRow(row, step, lines, isActive, isPassed, top)
     row.step, row.isActive = step, isActive
+    local scale = Theme.StepTextScale()
+    -- Larger numbers need more room.
+    local numbers = NUMBER_WIDTH * math.max(1, scale)
+    Theme.StyleText(row.number, "small", isActive and Theme.guide.accent or Theme.guide.muted, scale)
     row.number:SetText(tostring(step))
-    row.number:SetTextColor(unpack(isActive and Theme.guide.accent or Theme.guide.muted))
+    row.rule:SetPoint("BOTTOMLEFT", PADDING + numbers, 0)
     ns.Motion.SetLight(row.wash, isActive)
-    local left, height = PADDING + NUMBER_WIDTH + ICON_ROOM, ROW_GAP / 2
+    local left, height = PADDING + numbers + ICON_ROOM, ROW_GAP / 2
     local alpha = isActive and 1 or isPassed and PASSED_ALPHA or IDLE_ALPHA
     for i, line in ipairs(lines) do
         local part = getPart(row, i)
@@ -152,10 +156,10 @@ function List:FillRow(row, step, lines, isActive, isPassed, top)
         if line.icon then
             part.icon:SetTexture(Theme.Media(line.icon))
             part.icon:SetVertexColor(unpack(line.color == Theme.colors.muted and Theme.guide.muted or line.color))
-            part.icon:SetPoint("TOPLEFT", left - ICON_ROOM, -height - 1)
+            part.icon:SetPoint("TOPLEFT", left - ICON_ROOM, -height - 1 - TEXT_SIZE * (scale - 1) / 2)
             part.icon:SetAlpha(alpha)
         end
-        part.text:SetTextColor(unpack(isActive and Theme.guide.bright or Theme.guide.text))
+        Theme.StyleText(part.text, "note", isActive and Theme.guide.bright or Theme.guide.text, scale)
         part.text:SetAlpha(alpha)
         part.text:SetPoint("TOPLEFT", left, -height)
         part.text:SetWidth(self.width - left - PADDING)
@@ -196,7 +200,7 @@ function List:Read(source, step, width, height)
     end
     self.first = math.max(1, math.min(#self.indices, self.first))
     self.caption.text:SetText(self.isFollowing and L.COMING_UP or L.NOW)
-    self.caption.text:SetTextColor(unpack(self.isFollowing and Theme.guide.muted or Theme.guide.accent))
+    Theme.StyleText(self.caption.text, "small", self.isFollowing and Theme.guide.muted or Theme.guide.accent, Theme.StepTextScale())
     self.caption:EnableMouse(not self.isFollowing)
     local signature = self:Signature()
     if signature ~= self.signature then
@@ -209,7 +213,8 @@ end
 --- What is in sight as one text, to notice changes.
 ---@return string
 function List:Signature()
-    local parts = { self.first, self.width, self.height, #self.indices, self.step, tostring(Theme.isForeign) }
+    local parts = { self.first, self.width, self.height, #self.indices, self.step, tostring(Theme.isForeign),
+        Theme.StepTextScale() }
     for place = self.first, math.min(#self.indices, self.first + (self.used or 0)) do
         local text, isActive = self.source.GetStepText(self.indices[place])
         parts[#parts + 1] = (isActive and "+" or "-") .. text

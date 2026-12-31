@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: 0.35.3, an early version. Expect rough edges and please report what goes wrong.**
+**Status: 0.36.0, an early version. Expect rough edges and please report what goes wrong.**
 
 ## Install
 
@@ -44,7 +44,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
   leads arrow, maps and buttons, every guide keeps its step.
 - **Group**: a window shows the step of everyone in the group who has GuideFusion, and their experience. Its button synchronises your guide:
   everybody sees your step and what is still missing for it, waits for the slower ones and can share missing quests. A dynamic guide can be made for the whole group. No guide text
-  is ever sent, only checksums, numbers of steps and quests, level and experience;
+  is ever sent, only checksums, numbers of steps and quests, level, experience and how long the session lasts;
   the experience of those without GuideFusion is taken from the addon Readycheck if they have it; everyone builds it from guides that all of them own.
 - **Accompany**: if guides differ and somebody's goal is much closer, the step window offers to go along. Arrow and maps
   follow their guide until both lead the same way again. Sent are the coordinates of the goal and quest numbers.

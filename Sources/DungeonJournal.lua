@@ -45,6 +45,15 @@ local function getJournal()
     return type(journal) == "table" and journal or nil
 end
 
+--- The journal only calls this to take a flight by itself. That is up to the switch in GuideFusion.
+local function guardFlights()
+    local journal = getJournal()
+    if journal and type(journal.TakeRouteFlight) == "function" then
+        journal.TakeRouteFlight = function() end
+    end
+end
+guardFlights()
+
 ---@param text string
 local function say(text)
     print("|cff18d2ffGuideFusion|r: " .. text)

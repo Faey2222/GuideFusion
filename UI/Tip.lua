@@ -9,6 +9,8 @@ ns.Tip = Tip
 
 local PADDING, LINE_GAP, DISTANCE = 11, 4, 8
 local MAX_WIDTH = 280
+-- Between the two sides of a pair, and above a line that begins something new.
+local PAIR_GAP, BLOCK_GAP = 28, 8
 local SMALLEST, LARGEST = 0.7, 1.4
 
 ---@type Frame|table|nil
@@ -59,7 +61,7 @@ function Tip:SetOwner(owner, anchor)
     if not frame then
         create()
     end
-    self.owner, side, used = owner, anchor, 0
+    self.owner, side, used, self.hasGap = owner, anchor, 0, false
     colors = colorsFor(owner)
     local edge = colors.accent
     frame:SetBackdropColor(unpack(colors.panel))
@@ -73,6 +75,8 @@ end
 function Tip:AddLine(text, r, g, b)
     local Theme = ns.Theme
     used = used + 1
+    local isBlock = self.hasGap and used > 1
+    self.hasGap = false
     local line = lines[used]
     if not line then
         line = Theme.Text(frame, "small", Theme.colors.text)
@@ -84,6 +88,26 @@ function Tip:AddLine(text, r, g, b)
     Theme.StyleText(line, used == 1 and "note" or "small", color)
     line:SetWidth(0) -- otherwise the text would be measured cut off
     line:SetText(text)
+    line.isPair, line.isBlock = false, isBlock
+end
+
+--- A name at the left and what it is at the right.
+---@param name string
+---@param value string
+---@param color GFColor|nil  of the value, and of the name as well
+function Tip:AddPair(name, value, color)
+    local Theme = ns.Theme
+    self:AddLine(name, unpack(color or colors.muted, 1, 3))
+    local line = lines[used]
+    line.isPair = true
+    line.value = line.value or Theme.Text(frame, "small", Theme.colors.text)
+    Theme.StyleText(line.value, "small", color or colors.bright)
+    line.value:SetText(value)
+end
+
+--- The next line begins something new.
+function Tip:AddGap()
+    self.hasGap = true
 end
 
 ---@param text string
@@ -136,11 +160,20 @@ function Tip:Show()
     end
     local width, top = 0, PADDING
     for i = 1, used do
-        width = math.max(width, math.min(MAX_WIDTH, math.ceil(lines[i]:GetStringWidth()) + 1))
+        local line = lines[i]
+        local own = math.min(MAX_WIDTH, math.ceil(line:GetStringWidth()) + 1)
+        width = math.max(width, line.isPair and own + PAIR_GAP + math.ceil(line.value:GetStringWidth()) + 1 or own)
     end
     for i, line in ipairs(lines) do
         line:SetShown(i <= used)
+        if line.value then
+            line.value:SetShown(i <= used and line.isPair)
+        end
         if i <= used then
+            top = top + (line.isBlock and BLOCK_GAP or 0)
+            if line.isPair then
+                line.value:SetPoint("TOPRIGHT", -PADDING, -top)
+            end
             line:SetWidth(width)
             line:SetPoint("TOPLEFT", PADDING, -top)
             top = top + math.ceil(line:GetStringHeight()) + LINE_GAP

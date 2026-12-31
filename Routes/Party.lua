@@ -34,6 +34,7 @@ ns.Party = Party
 ---@field have number|nil      of what the step wants collected or killed
 ---@field need number|nil
 ---@field experience GFExperience|nil  only from those who share it and can still rise
+---@field figures GFFigures|nil  the exact numbers, not known from older versions
 ---@field goal GFMemberGoal|nil  where their guide leads
 ---@field company string|nil  whom they go along with
 ---@field tellsExperience boolean|nil  their GuideFusion tells it, or that there is nothing to tell
@@ -203,8 +204,8 @@ end
 
 ---@type string|nil, string|nil  progress as last sent
 local told, toldCount
----@type string|nil
-local toldExperience
+---@type string|nil, string|nil
+local toldExperience, toldFigures
 local experienceAt = 0
 local tries, greetAt = 0, 0
 
@@ -231,7 +232,7 @@ Wire.On("H", function(sender, text)
     end
     member.hasAddon, member.hasData, member.level = true, data == "1", tonumber(level) or member.level
     if wants == "1" then
-        told, toldCount, toldExperience = nil, nil, nil -- a newcomer needs the place again as well
+        told, toldCount, toldExperience, toldFigures = nil, nil, nil, nil -- a newcomer needs the place again as well
         Party.newcomers = Party.newcomers + 1
         C_Timer.After(GREET_SECONDS, function() greet(false) end)
     end
@@ -588,6 +589,17 @@ local function writeExperience()
     return ("%d;%d"):format(math.floor(math.min(1, xp / needed) * 1000), math.floor(math.min(9, rested / needed) * 1000))
 end
 
+--- The exact numbers, and the length of the session, which alone is no reason to tell them again.
+---@return string text
+---@return string length
+local function writeFigures()
+    local figures = ns.Session.Figures()
+    if writeExperience() == "-" or not figures or not figures.seconds then
+        return "-", ""
+    end
+    return ("%d;%d;%d;%d"):format(figures.xp, figures.needed, figures.rested, figures.gained), (";%d"):format(figures.seconds)
+end
+
 local function tellExperience()
     if toldExperience and GetTime() - experienceAt < EXPERIENCE_SECONDS then
         return
@@ -595,6 +607,10 @@ local function tellExperience()
     local text = writeExperience()
     if text ~= toldExperience and Wire.Send("X", text) then
         toldExperience, experienceAt = text, GetTime()
+    end
+    local figures, length = writeFigures()
+    if figures ~= toldFigures and Wire.Send("E", figures .. length) then
+        toldFigures, experienceAt = figures, GetTime()
     end
 end
 
@@ -631,6 +647,22 @@ Wire.On("X", function(sender, text)
     local share, rested = text:match("^(%d%d?%d?%d?);(%d%d?%d?%d?)$")
     member.tellsExperience = true
     member.experience = share and { share = math.min(1, tonumber(share) / 1000), rested = tonumber(rested) / 1000 } or nil
+    Party.Changed()
+end)
+
+Wire.On("E", function(sender, text)
+    local member = Party.MemberOf(sender)
+    if not member then
+        return
+    end
+    local numbers = {}
+    for number in (text:match("^%d+;%d+;%d+;%d+;%d+$") or ""):gmatch("%d+") do
+        numbers[#numbers + 1] = #number <= 9 and tonumber(number) or nil
+    end
+    local xp, needed, rested, gained, seconds = unpack(numbers)
+    member.figures = seconds and needed > 0 and {
+        xp = math.min(xp, needed), needed = needed, rested = rested, gained = gained, seconds = seconds, at = GetTime(),
+    } or nil
     Party.Changed()
 end)
 
@@ -692,7 +724,7 @@ function Party.OnEvent(event, unit)
     if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
         isGreetPending = true
         C_Timer.After(GREET_SECONDS, function()
-            isGreetPending, told, toldCount, toldExperience = false, nil, nil, nil
+            isGreetPending, told, toldCount, toldExperience, toldFigures = false, nil, nil, nil, nil
             tries, greetAt = 0, GetTime()
             greet(true)
         end)

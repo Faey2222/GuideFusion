@@ -192,7 +192,7 @@ function ActionBar.Dock()
         return
     end
     local ratio = steps:GetEffectiveScale() / frame:GetEffectiveScale()
-    local x, y = steps:GetLeft() * ratio, (steps:GetTop() + ns.GuideTabs.Above()) * ratio + DOCK_GAP
+    local x, y = steps:GetLeft() * ratio, (steps:GetTop() + math.max(ns.GuideTabs.Above(), steps.side:Above())) * ratio + DOCK_GAP
     if frame.dockX ~= x or frame.dockY ~= y then
         frame.dockX, frame.dockY = x, y
         frame:ClearAllPoints()

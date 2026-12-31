@@ -34,6 +34,7 @@ function Readycheck.Receive(sender, message)
         return
     end
     member.experience = { share = share, rested = restedShare }
+    member.figures = { xp = math.min(xp, needed), needed = needed, rested = tonumber(rested) or 0, at = GetTime() }
     Party.Changed()
 end
 

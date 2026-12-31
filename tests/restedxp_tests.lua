@@ -19,6 +19,51 @@ do
     guide.steps[1].include, comms.PrettyPrint = nil, say
 end
 
+-- the hidden arrow does not tell the chat that its goal is on another continent; everything else is still told
+do
+    local arrow, comms, said, tell = RXPNS.arrowFrame, RXPNS.comms, {}, print
+    local text, getText, wrong, path, area = arrow.text, arrow.text.GetText, arrow.wrongContinent, ERR_TAXINOSUCHPATH, SPELL_FAILED_INCORRECT_AREA
+    ERR_TAXINOSUCHPATH, SPELL_FAILED_INCORRECT_AREA = "No path!", "Wrong zone."
+    local function draw(isArrowVisible)
+        source.SetVisible(false, isArrowVisible, false, false, false)
+        said, arrow.wrongContinent = {}, true
+        text.GetText = function() return "" end
+        print = function(line) said[#said + 1] = line end
+        RXPNS.DrawArrow(arrow) comms.PrettyPrint("Else %s", "told") comms.PrettyPrint("Plain")
+        print = tell
+        return #said
+    end
+    assert(draw(true) == 3, "RestedXP's arrow does not complain any more")
+    assert(draw(false) == 2, "the hidden arrow writes to the chat")
+    assert(draw(true) == 3, "RestedXP stays silent")
+    source.SetVisible(false, false, false, false, false)
+    text.GetText, arrow.wrongContinent, ERR_TAXINOSUCHPATH, SPELL_FAILED_INCORRECT_AREA = getText, wrong, path, area
+end
+
+-- a step that flies never picks the goal by itself, but still notices that a flight was taken
+do
+    local taken, finished, done = 0, 0, RXPNS.SetElementComplete
+    local names = { "TakeTaxiNode", "NumTaxiNodes", "UnitPosition", "UnitOnTaxi", "IsShiftKeyDown", "getglobal" } local kept = {}
+    for _, name in ipairs(names) do kept[name] = _G[name] or false end
+    TakeTaxiNode, NumTaxiNodes = function() taken = taken + 1 end, function() return 1 end
+    UnitPosition, UnitOnTaxi, IsShiftKeyDown, getglobal = function() return 0, 0, 0, 1 end, function() return true end, function() return false end, function() end
+    local info, points, update = RXPNS.flightInfo, RXPNS.FPDB, RXPNS.TAXIMAP_OPENED
+    local automatic = RXPNS.settings.profile.enableFPAutomation
+    RXPNS.settings.profile.enableFPAutomation = true
+    RXPNS.flightInfo, RXPNS.FPDB, RXPNS.TAXIMAP_OPENED = { [1] = 7, startFlight = 0 }, { [RXPNS.player.faction] = { [7] = { name = "Ratchet" } } }, function() end
+    RXPNS.SetElementComplete = function() finished = finished + 1 end
+    local frame = { element = { tag = "fly", location = "RATCHET", step = { active = true } } }
+    local fly, original = RXPNS.functions.fly, nil
+    for i = 1, 4 do local name, up = debug.getupvalue(fly, i) if name == "fly" then original = up end end
+    assert(original, "RestedXP is not guarded")(frame, "TAXIMAP_OPENED") assert(taken == 1, "RestedXP flies in another way")
+    fly(frame, "TAXIMAP_OPENED") assert(taken == 1, "took off by itself")
+    fly(frame, "ZONE_CHANGED") assert(finished == 1 and taken == 1, "the step does not notice the flight")
+    assert(fly("fly", "Fly to Ratchet", "Ratchet").location == "RATCHET")
+    RXPNS.flightInfo, RXPNS.FPDB, RXPNS.TAXIMAP_OPENED, RXPNS.SetElementComplete = info, points, update, done
+    RXPNS.settings.profile.enableFPAutomation = automatic
+    for name, value in pairs(kept) do _G[name] = value or nil end
+end
+
 local dungeonsFound = 0
 for _, ref in ipairs(refs) do
     RXPNS.currentGuideName = "UNTOUCHED"

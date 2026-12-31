@@ -41,6 +41,7 @@ function tContains(t, v) for _, x in pairs(t) do if x == v then return true end 
 function debugprofilestop() return 0 end
 function GetTime() return 0 end
 function time() return 0 end
+date = os.date
 function hooksecurefunc() end
 function securecallfunction(f, ...) return f(...) end
 function geterrorhandler() return function(e) error(e, 0) end end

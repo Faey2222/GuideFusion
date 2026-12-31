@@ -120,6 +120,7 @@
 ---@field from number   GetTime()
 ---@field till number
 ---@field icon string|nil  Media name
+---@field isFlight boolean|nil  a flight as the guide addon knows it
 
 ---@alias GFActionKind "use"|"friend"|"enemy"
 

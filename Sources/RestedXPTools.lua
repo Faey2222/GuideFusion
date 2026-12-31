@@ -9,6 +9,8 @@ local RestedXP = ns.RestedXP.source
 ---@type table<string, GFTimer>
 local timers = {}
 local isWatching = false
+-- RestedXP starts the timer of a flight this soon after it was taken.
+local FLIGHT_START_SECONDS = 1.5
 
 ---@param rxp table
 local function watchTimers(rxp)
@@ -21,7 +23,11 @@ local function watchTimers(rxp)
         if type(duration) == "number" and duration > 0 and rxp.RXPFrame:IsShown() then
             local now = GetTime()
             label = label or ""
-            timers[label] = { text = label, from = now, till = now + duration }
+            -- For a flight it names the point the mouse was on last, which need not be the one that was chosen.
+            local info, names = rxp.flightInfo, RXPCData and RXPCData.flightPaths
+            local isFlight = info and names and info.dest and names[info.dest] == label
+                and now - (info.startFlight or 0) < FLIGHT_START_SECONDS or false
+            timers[label] = { text = label, from = now, till = now + duration, isFlight = isFlight }
         end
     end)
     -- Ends early, for example after getting off the flight.

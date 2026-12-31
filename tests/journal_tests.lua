@@ -7,6 +7,10 @@ RXPNS.IsQuestComplete = function() return false end
 J.QuestTurnedIn = function(id) return DONE[id] == true end
 J.IsQuestInLog = function(id) return LOG[id] == true end
 J.IsQuestFinished = function() return false end
+do -- it never takes a flight by itself
+    local taken, kept = 0, TakeTaxiNode TakeTaxiNode = function() taken = taken + 1 end
+    assert(J.TakeRouteFlight, "the journal flies in another way") J.TakeRouteFlight(1) assert(taken == 0) TakeTaxiNode = kept
+end
 local pointed = 0
 J.FollowWaypoint = function(_, spot) if spot then pointed = pointed + 1 end end -- draws its arrow
 StaticPopupDialogs = false -- its questions beforehand need an answer

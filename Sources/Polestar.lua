@@ -883,7 +883,8 @@ local function watchQuestButton()
 end
 watchQuestButton()
 
--- Its mark on the flight map shows where its own route flies, which need not be the way of GuideFusion.
+-- Its mark on the flight map shows where its own route flies, which need not be the way of GuideFusion. Nor does it take
+-- a flight by itself: that is up to the switch in GuideFusion.
 local hidesFlightMark = true
 
 local function guardFlightMark()
@@ -894,7 +895,7 @@ local function guardFlightMark()
         return
     end
     quality.On = function(key, ...)
-        if key == "flightHighlight" and hidesFlightMark then
+        if key == "flightAutoTake" or key == "flightHighlight" and hidesFlightMark then
             return false
         end
         return isOn(key, ...)

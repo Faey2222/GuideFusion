@@ -38,6 +38,14 @@ local LAYOUTS = {
     ultra = { width = 250, edge = 5, gap = 2, room = 2, side = 5, badge = 24, hasHeader = false, hasNote = false },
 }
 local layout = LAYOUTS.full
+-- What the player has chosen for the text of the cards. Larger text gets a wider window, so no more of it is cut off.
+local textScale = 1
+
+---@return number
+local function windowWidth()
+    return layout.width * math.max(1, textScale)
+end
+
 -- Texts may take several lines as long as there is room, otherwise each has one.
 local NAME_HEIGHT, NOTE_HEIGHT, LINE_HEIGHT, MAX_TEXT = 17, 14, 18, 3
 local READ_SECONDS = 0.5
@@ -52,7 +60,7 @@ function GroupWindow.Create()
     local frame = CreateFrame("Frame", "GuideFusionGroup", UIParent, "BackdropTemplate")
     GroupWindow.frame, GroupWindow.rows, GroupWindow.cards, GroupWindow.signature = frame, {}, {}, nil
     frame:SetFrameStrata("MEDIUM")
-    frame:SetSize(layout.width, HEADER)
+    frame:SetSize(windowWidth(), HEADER)
     Theme.Panel(frame, Theme.colors.background)
     frame.border = Theme.Border(frame)
     local facets = Theme.Facets(frame, HEADER + 20, 0.4)
@@ -84,7 +92,8 @@ function GroupWindow.Create()
     frame.body:SetAllPoints()
     frame.rule = Theme.Rule(frame)
     frame.rule:SetPoint("TOPLEFT", 1, -HEADER)
-    frame.rule:SetSize(LAYOUTS.full.width - 2, 1)
+    frame.rule:SetPoint("TOPRIGHT", -1, -HEADER)
+    frame.rule:SetHeight(1)
     frame.tab = ns.GuideTabs.NewMenu(frame, Theme.colors, GroupWindow.ShowMenu)
     frame.header = { facets, frame.title, frame.sync, frame.more, frame.leads, frame.rule }
     frame:Hide()
@@ -189,6 +198,10 @@ local function getRow(index)
         if row.tip then
             ns.Tip:SetOwner(row, "ANCHOR_LEFT")
             ns.Tip:SetText(row.tip)
+            if row.tellFigures then
+                row.tellFigures()
+                ns.Tip:AddGap()
+            end
             for _, text in ipairs(row.about or {}) do
                 ns.Tip:AddLine(text, unpack(Theme.colors.text))
             end
@@ -226,6 +239,7 @@ end
 ---@field member GFPartyMember|nil  the head of a card
 ---@field note string|nil       below the text of a head
 ---@field tip string|nil
+---@field tellFigures fun()|nil  adds the experience to the tip, read when the mouse gets there
 ---@field about string[]|nil    below the tip
 ---@field action string|nil     what a click does, at the end of the tip
 ---@field onClick fun()|nil
@@ -275,20 +289,60 @@ local function placeOf(member)
         found.ahead > 0 and Theme.colors.accent or Theme.colors.hint, note
 end
 
---- Experience of somebody who can still rise, and what to say about it.
+--- Experience of somebody who can still rise.
 ---@param member GFPartyMember
 ---@return GFExperience|nil
----@return string[]|nil about
 local function experienceOf(member)
-    local experience = member.experience
-    if not experience or member.level >= ns.Composer.MAX_LEVEL then
-        return nil, nil
+    return member.level < ns.Composer.MAX_LEVEL and member.experience or nil
+end
+
+--- "92.039"
+---@param number number
+---@return string
+local function grouped(number)
+    local text = ("%d"):format(number)
+    return (text:reverse():gsub("(%d%d%d)", "%1" .. L.THOUSANDS_SIGN):reverse():gsub("^%D", ""))
+end
+
+--- "50,9 %"
+---@param share number
+---@return string
+local function percent(share)
+    return (L.PERCENT:format(math.floor(share * 1000) / 10):gsub("%.", L.DECIMAL_SIGN))
+end
+
+---@param seconds number
+---@return string
+local function duration(seconds)
+    local minutes = math.floor(seconds / 60)
+    if minutes >= 60 then
+        return L.TIME_HOURS:format(math.floor(minutes / 60), minutes % 60)
     end
-    local rested = math.floor(experience.rested * 100 + 0.5)
-    return experience, {
-        L.PARTY_TO_LEVEL:format(100 - math.floor(experience.share * 100), member.level + 1),
-        rested > 0 and L.PARTY_RESTED:format(rested) or L.PARTY_NOT_RESTED,
-    }
+    return L.TIME_MINUTES:format(minutes)
+end
+
+--- Adds the experience of a member and of their session to the tip. Who has an older GuideFusion tells only shares.
+---@param member GFPartyMember
+---@param experience GFExperience
+local function tellFigures(member, experience)
+    local figures = member.figures
+    local rested = figures and figures.rested or experience.rested
+    ns.Tip:AddPair(L.XP, figures and ("%s / %s (%s)"):format(grouped(figures.xp), grouped(figures.needed), percent(figures.xp / figures.needed))
+        or percent(experience.share))
+    ns.Tip:AddPair(L.XP_RESTED, rested <= 0 and "-" or "+" .. (figures and grouped(rested) or percent(rested)),
+        rested > 0 and Theme.colors.accent or nil)
+    if not (figures and figures.seconds) then
+        return
+    end
+    local seconds = figures.seconds + GetTime() - figures.at
+    -- The first minute says nothing about an hour.
+    local perHour = seconds >= 60 and figures.gained > 0 and figures.gained / seconds * 3600 or nil
+    ns.Tip:AddGap()
+    ns.Tip:AddPair(L.XP_SESSION_START, tostring(date("%H:%M", time() - math.floor(seconds))))
+    ns.Tip:AddPair(L.XP_SESSION_TIME, duration(seconds))
+    ns.Tip:AddPair(L.XP_SESSION, grouped(figures.gained))
+    ns.Tip:AddPair(L.XP_PER_HOUR, perHour and grouped(perHour) or "-")
+    ns.Tip:AddPair(L.XP_TO_LEVEL:format(member.level + 1), perHour and duration((figures.needed - figures.xp) / perHour * 3600) or "-")
 end
 
 --- How far away a member is.
@@ -489,7 +543,7 @@ function GroupWindow.Lines()
     for card, member in ipairs(Party.members) do
         local side, sideColor, note = placeOf(member)
         local distance = distanceOf(member)
-        local experience, about = experienceOf(member)
+        local experience = experienceOf(member)
         local answer = member.answer
         if member.company then
             side, sideColor, note = "", Theme.colors.muted, member.company == Party.OwnName() and L.COMPANY_WITH_YOU
@@ -505,7 +559,8 @@ function GroupWindow.Lines()
         local canClick = isCompany or Companion.CanStart(member)
         lines[#lines + 1] = {
             text = member.shown, role = "heading", color = classColor(member), side = side, sideColor = sideColor, card = card,
-            member = member, note = note, experience = experience, tip = member.name, about = about,
+            member = member, note = note, experience = experience, tip = member.name,
+            tellFigures = experience and function() tellFigures(member, experience) end or nil,
             action = canClick and (isCompany and L.COMPANY_CLICK_END or L.COMPANY_CLICK) or nil,
             onClick = canClick and function() toggleCompany(member) end or nil,
         }
@@ -554,10 +609,12 @@ local function drawHead(row, line, isWrapped)
     row.badge.count:SetText(member.level > 0 and tostring(member.level) or "?")
     row.text:SetWordWrap(false)
     row.note:SetWordWrap(isWrapped)
-    row.note:SetWidth(layout.width - (layout.edge + layout.side) * 2 - layout.badge - 9)
+    Theme.StyleText(row.note, "note", Theme.colors.text, textScale)
+    row.note:SetWidth(windowWidth() - (layout.edge + layout.side) * 2 - layout.badge - 9)
     row.note:SetText(line.note or "")
     row.note:SetShown(layout.hasNote)
-    local texts = NAME_HEIGHT + (layout.hasNote and line.note and LINE_GAP - 1 + heightOf(row.note, isWrapped, NOTE_HEIGHT) or 0)
+    local texts = NAME_HEIGHT * textScale
+        + (layout.hasNote and line.note and LINE_GAP - 1 + heightOf(row.note, isWrapped, NOTE_HEIGHT * textScale) or 0)
     -- A single line stands in the middle of the badge.
     row.text:SetPoint("TOPLEFT", textLeft(), -math.max(0, (badge - texts) / 2))
     row.side:SetPoint("TOPRIGHT", -layout.side, -math.max(0, (badge - texts) / 2) - 2)
@@ -578,13 +635,14 @@ local function drawLine(row, line, isWrapped)
         row.icon:SetVertexColor(unpack(line.color))
         -- Without cards everything stands in two columns: the icon below the badges, the text below the names.
         local column = not layout.hasHeader and textLeft() or nil
-        row.icon:SetPoint("TOPLEFT", column and left + (layout.badge - ICON) / 2 or left, -LINE_GAP / 2 - 1)
+        row.icon:SetPoint("TOPLEFT", column and left + (layout.badge - ICON) / 2 or left,
+            -LINE_GAP / 2 - 1 - ICON * (textScale - 1) / 2)
         left = column or left + ICON + 6
     end
     row.text:SetPoint("TOPLEFT", left, -LINE_GAP / 2)
     row.side:SetPoint("TOPRIGHT", -layout.side, -LINE_GAP / 2 - 1)
-    row.text:SetWidth(layout.width - layout.edge * 2 - left - layout.side - (line.side and row.side:GetStringWidth() + GAP or 0))
-    return heightOf(row.text, isWrapped, LINE_HEIGHT - LINE_GAP) + LINE_GAP
+    row.text:SetWidth(windowWidth() - layout.edge * 2 - left - layout.side - (line.side and row.side:GetStringWidth() + GAP or 0))
+    return heightOf(row.text, isWrapped, (LINE_HEIGHT - LINE_GAP) * textScale) + LINE_GAP
 end
 
 --- Leaves out what there is no room for, and tells it with the head of the card instead.
@@ -658,6 +716,7 @@ end
 ---@param lines GFGroupLine[]
 function GroupWindow.Draw(lines)
     layout = LAYOUTS[Settings.Get("partyView")] or LAYOUTS.full
+    textScale = Settings.Get("partyText") / 100
     if not layout.isWhole then
         GroupWindow.DrawLines(shorten(lines, 0, false), false)
         return
@@ -665,7 +724,7 @@ function GroupWindow.Draw(lines)
     -- Everything first, then without the details, then with shorter texts, and only then with fewer of them.
     for try = MOST_LINES + 2, 0, -1 do
         GroupWindow.DrawLines(shorten(lines, try > MOST_LINES and #lines or try, try == MOST_LINES + 2), try > MOST_LINES)
-        if GroupWindow.frame:GetHeight() <= MAX_HEIGHT then
+        if GroupWindow.frame:GetHeight() <= MAX_HEIGHT * math.max(1, textScale) then
             break
         end
     end
@@ -675,8 +734,8 @@ end
 ---@param isWrapped boolean
 function GroupWindow.DrawLines(lines, isWrapped)
     local frame, top, cards = GroupWindow.frame, (layout.hasHeader and HEADER + 1 or 0) + layout.edge, 0
-    local width = layout.width - layout.edge * 2
-    frame:SetWidth(layout.width)
+    local width = windowWidth() - layout.edge * 2
+    frame:SetWidth(windowWidth())
     for _, part in ipairs(frame.header) do
         part:SetShown(layout.hasHeader)
     end
@@ -703,8 +762,9 @@ function GroupWindow.DrawLines(lines, isWrapped)
         end
         local row = getRow(i)
         row.onClick, row.tip, row.about, row.action = line.onClick, line.tip or line.text, line.about, line.action
-        Theme.StyleText(row.text, line.role, line.color)
-        Theme.StyleText(row.side, "small", line.sideColor or Theme.colors.muted)
+        row.tellFigures = line.tellFigures
+        Theme.StyleText(row.text, line.role, line.color, textScale)
+        Theme.StyleText(row.side, "small", line.sideColor or Theme.colors.muted, textScale)
         row.side:SetText(line.side or "")
         row.text:ClearAllPoints()
         row.side:ClearAllPoints()

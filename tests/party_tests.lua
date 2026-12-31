@@ -104,21 +104,46 @@ be(ann) assert(P.members[1].hasAddon)
 do -- experience: seen by the other one, told now and then only, gone where it says nothing
     local needed = UnitXPMax()
     assert(P.members[1].experience == nil)
-    be(bob) XP, RESTED = UnitXPMax() * 0.634, UnitXPMax() * 0.4505 now = now + 6 P.Tell() talk()
+    be(bob) XP, RESTED = UnitXPMax() * 0.634, UnitXPMax() * 0.4505 now = now + 6 GF.Session.Begin(true) P.Tell() talk()
     be(ann) XP, RESTED = 0, nil
     local seen = P.members[1].experience assert(math.abs(seen.share - 0.634) < 0.0011 and math.abs(seen.rested - 0.45) < 0.0011)
     local G = GF.GroupWindow G.Create() G.Read()
     local function bar() for i, line in ipairs(G.Lines()) do if line.experience then return line, G.rows[i], G.rows[i].badge end end end
     local line, row, shown = bar()
-    assert(line.about[1] == GF.L.PARTY_TO_LEVEL:format(37, 16) and line.about[2] == GF.L.PARTY_RESTED:format(45), line.about[1])
-    assert(shown:IsShown() and tContains(row.about, line.about[1]) and row.badge.count.text == "15")
+    -- what the tip says: names and values, a gap as "|"
+    local function tells(of)
+        local Tip, said, pair, gap = GF.Tip, {}, GF.Tip.AddPair, GF.Tip.AddGap
+        Tip.AddPair, Tip.AddGap = function(_, name, value) said[#said + 1] = name .. "=" .. value end, function() said[#said + 1] = "|" end
+        of.tellFigures() Tip.AddPair, Tip.AddGap = pair, gap
+        return table.concat(said, " ")
+    end
+    local function big(number) return (("%d"):format(number):gsub("^(%d+)(%d%d%d)$", "%1,%2")) end
+    do
+        local text, bobs = tells(line), P.members[1] local f = assert(bobs.figures, "no figures")
+        assert(f.needed == GF.Composer.Needed(15) and f.gained == 0)
+        assert(text:find("Experience=" .. big(f.xp) .. " / " .. big(f.needed) .. " (63.", 1, true) and text:find("Rested=+" .. big(f.rested), 1, true) and text:find("XP per hour=- Time to level 16=-", 1, true), text)
+        W.Receive("Bob Vale", "E1:1:1:6000;12000;0;1500;1800") now = now + 1800 text = tells(line)
+        assert(text:find("Experience=6,000 / 12,000 (50.0%) Rested=- | Session began=", 1, true) and text:find("Length of the session=1 h 0 min XP this session=1,500 XP per hour=1,500 Time to level 16=4 h 0 min", 1, true), text)
+        G.Read() row.scripts.OnEnter(row) row.scripts.OnLeave(row)
+        for _, bad in ipairs({ "-", "", "1;2;3;4", "1;0;0;0;0", "1;2;3;4;x", "1;2;3;4;1234567890" }) do W.Receive("Bob Vale", "E1:1:1:" .. bad) assert(bobs.figures == nil, bad) end
+        text = tells(line) assert(text == "Experience=63.4% Rested=+45.0%" or text:find("^Experience=63%.%d%% Rested=%+4%d%.%d%%$"), text)
+    end
+    do -- the own session: a new level counts on, a reload does not end it, a login does
+        local Se, kept, clock, xp = GF.Session, GuideFusionRoutes.session, time, XP
+        local at = 5000 time = function() return at end
+        XP = 100 Se.Begin(true) at = 5060 XP = 300 Se.Count() Se.Count() assert(Se.Figures().gained == 200 and Se.Figures().seconds == 60)
+        local top = UnitXPMax() XP = 50 PLAYER.level = PLAYER.level + 1 Se.Count() Se.Count() assert(Se.Figures().gained == top - 100 + 50, Se.Figures().gained)
+        Se.Begin(false) assert(Se.Figures().gained == top - 50) at = 9000 Se.Begin(true) assert(Se.Figures().gained == 0 and Se.Figures().seconds == 0)
+        PLAYER.level, XP, time, GuideFusionRoutes.session = PLAYER.level - 1, xp, clock, kept
+    end
+    assert(shown:IsShown() and row.tellFigures and row.badge.count.text == "15")
     assert(math.abs(shown.reached.share - 0.634) < 0.0011 and shown.rested.share == 1 and shown.reached.left:IsShown())
     row.scripts.OnEnter(row) row.scripts.OnLeave(row)
     -- a new value is drawn although no text changed, and more rest than room stays inside
     W.Receive("Bob Vale", "X1:1:1:900;1500") G.Read() line, row = bar()
     assert(math.abs(shown.reached.share - 0.9) < 0.0011 and shown.rested.share == 1)
     W.Receive("Bob Vale", "X1:1:1:200;100") G.Read() assert(not shown.reached.left:IsShown() and shown.reached.right.rotation > -math.pi and math.abs(shown.rested.share - 0.3) < 0.0011)
-    W.Receive("Bob Vale", "X1:1:1:999;0") line = bar() assert(line.about[1] == GF.L.PARTY_TO_LEVEL:format(1, 16) and line.about[2] == GF.L.PARTY_NOT_RESTED)
+    W.Receive("Bob Vale", "X1:1:1:999;0") line = bar() assert(tells(line) == "Experience=99.9% Rested=-", tells(line))
     P.members[1].level = 60 assert(not bar()) G.Read() assert(shown.reached.share == 1 and shown.rested.share == 0) P.members[1].level = 15 assert(bar())
     for _, bad in ipairs({ "-", "", "x;y", "12345;1", "5" }) do W.Receive("Bob Vale", "X1:1:1:" .. bad) assert(not bar(), bad) W.Receive("Bob Vale", "X1:1:1:5;5") end
     -- not more often than every few seconds, and nothing at the highest level or if it is not shared
@@ -142,7 +167,7 @@ do -- experience: seen by the other one, told now and then only, gone where it s
         bobs.tellsExperience, bobs.hasAddon = nil, false
         for _, bad in ipairs({ "X", "X|15", "X|15|a|b|c", "X|15|5|0|0", "Q|15|5|10|0", "" }) do hears(bad) assert(not bar(), bad) end
         hears("X|15|500|1000|250|0", "Eve Moor") assert(not bar())
-        hears("X|15|500|1000|250|0|3|16|-1") local l = bar() assert(l.about[1] == GF.L.PARTY_TO_LEVEL:format(50, 16) and l.about[2] == GF.L.PARTY_RESTED:format(25))
+        hears("X|15|500|1000|250|0|3|16|-1") local l = bar() assert(tells(l) == "Experience=500 / 1,000 (50.0%) Rested=+250", tells(l))
         local revision = P.revision hears("X|15|500|1000|250|0|2|16|-1") assert(P.revision == revision, "drawn for bags")
         hears("X|15|2000|1000||0") assert(bobs.experience.share == 1 and bobs.experience.rested == 0)
         W.Receive("Bob Vale", "X1:1:1:100;0") hears("X|15|500|1000|250") assert(bobs.experience.share == 0.1) bobs.hasAddon = true
@@ -244,6 +269,16 @@ end
 bob.hidden = {} P.Share(copy) talk() be(bob) P.Decline() talk() be(ann) assert(P.members[1].answer.state == "no")
 -- tabs: guides side by side, each keeps its step
 do
+    do -- the letters on the tabs
+        local TL = GF.TabLabels
+        for name, short in pairs({ ["Westliche Pestl\195\164nder"] = "WPL", ["\195\150stliche Pestl\195\164nder"] = "\195\150PL", ["Eastern Plaguelands"] = "EPL",
+            ["Un'Goro-Krater"] = "UNG", ["Un'Goro Krater"] = "UNG", Tanaris = "TAN", ["The Barrens"] = "BAR", ["Loch Modan"] = "LOM", ["Dun Morogh"] = "DMO", ["Stranglethorn Vale"] = "STV",
+            ["Stonetalon/Barrens/Ashenvale"] = "STO", ["Dynamischer Guide"] = "DYN", ["Gruppen-Guide"] = "GRU", ["Loch Modan, Redridge Mountains & Westfall"] = "LOM",
+            ["Zephras Isle V2"] = "ZEI", ["Erkundung: Kalimdor"] = "KAL", ["B\195\182se Schlucht"] = "B\195\150S", ["S\195\188mpfe des Elends"] = "S\195\156E", ["Tirisfal (Orc/Troll)"] = "TIR", X = "X", ["12"] = "", Guide = "GUI" }) do
+            assert(TL.Short(name) == short, name .. " is " .. TL.Short(name)) end
+        local all = TL.Of({ "Schlingendorntal", "Schattenhochland", "Dynamischer Guide 20-30", "Dynamischer Guide 30-40", "Dynamischer Guide 20-30" })
+        assert(all[1] == "SCH" and all[3] == "DYN", all[3]) local seen = {} for _, short in ipairs(all) do assert(not seen[short], short .. " twice") seen[short] = true end
+    end
     be(bob) local T, SW, GT = GF.Tabs, GF.StepWindow, GF.GuideTabs T.Sync() local list, active = T.List() assert(#list == 1 and active == 1)
     local first, second = source.GetActive(), nil
     for _, ref in ipairs(source.GetGuides()) do if ref.id ~= first.id and A.Print(ref) and ref.name:find("^%d") then second = ref break end end
@@ -485,6 +520,20 @@ do
         assert(heights[1] >= heights[2] and heights[2] > heights[3] and heights[3] <= 160, table.concat(heights, " "))
         G.rows[1].scripts.OnClick(G.rows[1], "RightButton") assert(G.menu.shade:IsShown() and #G.menu.rows == 5) G.menu.rows[3].onClick() assert(GF.Settings.Get("partyView") == "full" and G.frame.title:IsShown() and not G.frame.tab:IsShown()) G.menu:Hide()
         P.members = { P.members[2] } GF.Sync.leader = "Somebody" G.signature = nil G.Read() local all = 0 for _, row in ipairs(G.rows) do all = all + (row:IsShown() and 1 or 0) end assert(all > 4, "leaves out although there is room")
+        -- text of another size: larger in a wider window, smaller in the same
+        do
+            local sizes, texts = {}, { G.rows[1].text, G.rows[1].side, G.rows[1].note }
+            for _, view in ipairs({ "full", "compact", "ultra" }) do
+                GF.Settings.Set("partyView", view) GF.Settings.Set("partyText", 100) G.signature = nil G.Read() local width, height = G.frame:GetWidth(), G.frame:GetHeight()
+                for _, text in ipairs(texts) do text.SetFont = function(t, _, size) sizes[t] = size end end
+                G.signature = nil G.Read() local before = { sizes[texts[1]], sizes[texts[2]] }
+                GF.Settings.Set("partyText", 150) assert(math.abs(sizes[texts[1]] - before[1] * 1.5) < 0.01 and math.abs(sizes[texts[2]] - before[2] * 1.5) < 0.01, view)
+                assert(math.abs(G.frame:GetWidth() - width * 1.5) < 0.01 and G.frame:GetHeight() >= height, view)
+                GF.Settings.Set("partyText", 80) assert(math.abs(sizes[texts[1]] - before[1] * 0.8) < 0.01 and G.frame:GetWidth() == width and G.frame:GetHeight() <= height, view)
+            end
+            for _, text in ipairs(texts) do text.SetFont = nil end
+            GF.Settings.Set("partyText", 100) GF.Settings.Set("partyView", "full")
+        end
         GF.Sync.GuideRef = guideRef P.members, GF.Sync.place, GF.Sync.leader, GF.Sync.problems = real, place, leader, problems G.signature = nil G.Read()
     end
     for _, who in ipairs({ ann, bob }) do be(who) local s = saved[who] GF.Trip.PlayerPoint, GF.Trip.OwnGoal, GF.World.Library, A.CurrentTasks, A.FindPlace, A.Place = unpack(s) end

@@ -276,9 +276,9 @@ function Theme.AddNodeLines(tooltip, node)
     end
 end
 
----@alias GFTextRole "display"|"title"|"place"|"heading"|"body"|"note"|"small"
+---@alias GFTextRole "display"|"title"|"place"|"heading"|"body"|"note"|"small"|"tab"|"tiny"
 ---@type table<GFTextRole, number>
-local TEXT_SIZES = { display = 23, title = 17, place = 15, heading = 14, body = 13, note = 12, small = 11 }
+local TEXT_SIZES = { display = 23, title = 17, place = 15, heading = 14, body = 13, note = 12, small = 11, tab = 9, tiny = 8 }
 
 --- "+2.3 levels", nil if it is next to nothing.
 ---@param levels number
@@ -290,12 +290,19 @@ function Theme.LevelGain(levels)
     return ns.L.GAIN:format((("%.1f"):format(levels):gsub("%.", ns.L.DECIMAL)))
 end
 
+--- What the player has chosen for the text of the steps.
+---@return number
+function Theme.StepTextScale()
+    return ns.Settings.Get("trackerText") / 100
+end
+
 ---@param text FontString|table
 ---@param role GFTextRole
 ---@param color GFColor
-function Theme.StyleText(text, role, color)
+---@param scale number|nil  1 without
+function Theme.StyleText(text, role, color, scale)
     local font = GameFontNormal:GetFont()
-    text:SetFont(font, TEXT_SIZES[role], "")
+    text:SetFont(font, TEXT_SIZES[role] * (scale or 1), "")
     text:SetTextColor(unpack(color))
 end
 

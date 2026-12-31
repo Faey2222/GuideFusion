@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.36.0
+
+This version has new files: restart the game after the update, `/reload` is not enough.
+
+- What runs alongside the current step has a window of its own above the step window:
+  a line for each open task, with the rest in its tooltip. A click on the heading leaves only the number of open tasks,
+  which is how the compact view begins; each view remembers it. The smallest view counts them too and always shows the
+  current step, also if that has nothing to tick off.
+- The size of the text in the step window and in the group window can be set, from 80 to 150 %, in the settings of each.
+- The tabs of the open guides show their zone in three letters, such as WPL, instead of the first level.
+- The step window shows one time for a flight. RestedXP could name another place, the one the mouse was on last, and that
+  stood below as a second flight.
+- No flight is taken by itself any more. RestedXP did so as soon as the flight map opened; the switches of Polestar and
+  DungeonJournal for it have no effect either while GuideFusion runs. Those who like it switch on "Take the flight by itself"
+  in the settings under "World map": it flies to the marked flight point, unless Shift is held.
+- The tooltip of a member in the group window shows their experience in numbers, what is rested, and their session: when it
+  began, how long it lasts, what it brought, experience per hour and the time to the next level. The session is only known
+  from those who have this version as well.
+- RestedXP's hidden arrow no longer writes to the chat that there is no direct path to a goal on another continent.
+
 ## 0.35.3
 
 - Your dynamic guides and those of DungeonJournal close once their last step is done, and a message says so. The guide in

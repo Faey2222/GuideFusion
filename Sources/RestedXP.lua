@@ -937,6 +937,46 @@ local function setAudible(rxp, isAudible)
     chosenSounds[profile] = chosen
 end
 
+-- Its arrow also tells the chat when the goal lies on another continent. That stays away with the arrow itself.
+local isArrowQuiet = true
+---@type table|nil What is guarded already.
+local guardedComms
+
+---@param rxp table|nil
+local function guardArrow(rxp)
+    local comms = type(rxp) == "table" and rxp.comms
+    local say = type(comms) == "table" and comms.PrettyPrint
+    if type(say) ~= "function" or guardedComms == comms then
+        return
+    end
+    guardedComms = comms
+    comms.PrettyPrint = function(text, reason, ...)
+        if isArrowQuiet and reason ~= nil and reason == _G.ERR_TAXINOSUCHPATH then
+            return
+        end
+        return say(text, reason, ...)
+    end
+end
+guardArrow(_G.RXP)
+
+--- RestedXP takes the flight of a step by itself as soon as the flight map opens. Where to fly is the player's choice, or
+--- that of the switch in GuideFusion. Its own switch would also stop it from noticing that a flight was taken.
+local function guardFlights()
+    local rxp = _G.RXP
+    local functions = type(rxp) == "table" and rxp.functions
+    local fly = type(functions) == "table" and functions.fly
+    if type(fly) ~= "function" then
+        return
+    end
+    functions.fly = function(element, event, ...)
+        if type(element) == "table" and event == "TAXIMAP_OPENED" then
+            return
+        end
+        return fly(element, event, ...)
+    end
+end
+guardFlights()
+
 -- RestedXP saves these switches. It gets the player's own back before that, so nothing stays changed without GuideFusion.
 local logout = CreateFrame("Frame")
 logout:RegisterEvent("PLAYER_LOGOUT")
@@ -953,6 +993,8 @@ function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
         return
     end
     setAudible(rxp, isWindowVisible)
+    isArrowQuiet = not isArrowVisible
+    guardArrow(rxp)
     stow(rxp.RXPFrame, isWindowVisible)
     stow(rxp.arrowFrame, isArrowVisible)
     showPins(rxp, areWorldPinsVisible, areMinimapPinsVisible)

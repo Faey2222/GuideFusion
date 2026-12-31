@@ -21,6 +21,8 @@ local GuideTabs = { buttons = {}, side = "LEFT", isFlat = false, flatWidth = 32 
 ns.GuideTabs = GuideTabs
 
 local WIDTH, HEIGHT, TOP, LINE, ICON = 28, 28, 16, 2, 14
+-- Tabs that lie flat and are narrower than this need smaller letters.
+local CROWDED = 26
 local FLAT_WIDTH, FLAT_HEIGHT, FLAT_GAP = 32, 22, 8
 -- The line of the window's frame is drawn this far outside of it. The rail has the same frame,
 -- which needs some room, and goes on under the window so that its inner edge is not seen.
@@ -45,17 +47,17 @@ local function close(index)
     ns.StepWindow.Read()
 end
 
---- What tells a tab from the others at a glance: the level it begins with, or a sign.
----@param entry GFOpenGuide
----@return string|nil level
----@return string icon
-local function signOf(entry)
-    local ref = Tabs.RefOf(entry)
-    if ref and ns.Routes.Of(ref) then
-        return nil, "route"
+--- What tells the tabs apart at a glance: the zone in three letters. The levels are in the tooltip.
+---@param list GFOpenGuide[]
+---@return string[]
+local function labelsOf(list)
+    local names = {}
+    for i, entry in ipairs(list) do
+        local ref = Tabs.RefOf(entry)
+        local route = ref and ns.Routes.Of(ref)
+        names[i] = Theme.GuideLevels(route and Theme.RouteName(route.name) or entry.name)
     end
-    local _, low = Theme.GuideLevels(entry.name, ref)
-    return low and tostring(low), "book"
+    return ns.TabLabels.Of(names)
 end
 
 --- Where the screen has room for what lies flat on a window.
@@ -242,7 +244,8 @@ local function getButton(index)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button.line = Theme.Texture(button, "ARTWORK", nil, Theme.colors.accent)
     button.line:SetWidth(LINE)
-    button.label = Theme.Text(button, "small", Theme.colors.muted)
+    button.icon:Hide()
+    button.label = Theme.Text(button, "tab", Theme.colors.muted)
     button.label:SetPoint("CENTER")
     button:SetScript("OnEnter", function()
         light(button, button.title, #Tabs.List() > 1 and L.TAB_HINT or nil)
@@ -316,6 +319,9 @@ function GuideTabs.Place(isForced)
     for i, button in ipairs(GuideTabs.buttons) do
         placeTab(button, i)
         turnLight(button.ground, side)
+        -- In the middle of what the line leaves free.
+        button.label:ClearAllPoints()
+        button.label:SetPoint("CENTER", isFlat and 0 or side == "RIGHT" and -LINE / 2 or LINE / 2, 0)
         button.line:ClearAllPoints()
         button.line:SetSize(LINE, LINE)
         button.line:SetPoint(isFlat and side .. "LEFT" or "TOP" .. side)
@@ -352,9 +358,9 @@ function GuideTabs.Draw(isWanted, alpha, isFlat)
         end
         return
     end
+    local labels = labelsOf(list)
     for i, entry in ipairs(list) do
-        local button, isActive = getButton(i), i == active
-        local level, icon = signOf(entry)
+        local button, isActive, label = getButton(i), i == active, labels[i]
         -- The sign of a guide from another addon stays bronze while another one is active. Levels
         -- have the tone of the window, so nothing bluish is left on a bronze ground.
         local isForeign = ns.Routes.IsForeign(Tabs.RefOf(entry))
@@ -365,11 +371,9 @@ function GuideTabs.Draw(isWanted, alpha, isFlat)
         button.line:SetShown(isActive)
         button.ground:SetVertexColor(unpack(colors.selected))
         button.line:SetVertexColor(unpack(colors.accent))
-        button.label:SetText(level or "")
-        button.label:SetTextColor(unpack(color))
-        button.icon:SetShown(not level)
-        button.icon:SetTexture(Theme.Media(icon))
-        button.icon:SetVertexColor(unpack((isActive or isForeign) and colors.accent or color))
+        Theme.StyleText(button.label, GuideTabs.isFlat and GuideTabs.flatWidth < CROWDED and "tiny" or "tab",
+            not isActive and isForeign and colors.accent or color)
+        button.label:SetText(label)
         button:Show()
     end
     for i = #list + 1, #GuideTabs.buttons do

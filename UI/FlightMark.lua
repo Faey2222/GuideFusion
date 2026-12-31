@@ -16,6 +16,11 @@ local PULSE_SECONDS, PULSE_FROM, PULSE_TO = 0.8, 1, 0.45
 -- A ring that runs outwards again and again.
 local WAVE_SECONDS, WAVE_SCALE = 1.4, 2.2
 
+-- Later than this after opening the map nobody expects to take off by itself any more.
+local AUTO_SECONDS = 3
+---@type number|nil  when the map was opened, as long as the flight may still be taken by itself
+local openedAt
+
 ---@type table|nil  runs while the map is open
 local ticker
 
@@ -106,6 +111,19 @@ local function create()
     return frame
 end
 
+--- Only for players who switched it on: takes the marked flight, once for each time the map is opened.
+---@param slot number
+local function takeOff(slot)
+    if not openedAt or not ns.Settings.Get("flightAuto") then
+        return
+    end
+    local isInTime = GetTime() - openedAt <= AUTO_SECONDS
+    openedAt = nil
+    if isInTime and not IsShiftKeyDown() and (ns.Plain(TaxiNodeCost(slot)) or 0) <= (ns.Plain(GetMoney()) or 0) then
+        TakeTaxiNode(slot)
+    end
+end
+
 --- Puts the mark where it belongs by now: the way may still be searched, and the map may move its buttons.
 function FlightMark.Update()
     local board = Trip.NextRide()
@@ -132,6 +150,7 @@ function FlightMark.Update()
     -- Without the zone, which the map shows anyway.
     frame.label:SetText(name and name:match("^([^,]+),") or name or "")
     frame:Show()
+    takeOff(slot --[[@as number]])
 end
 
 function FlightMark.Create()
@@ -143,6 +162,7 @@ function FlightMark.Create()
             ticker:Cancel()
             ticker = nil
         end
+        openedAt = event == "TAXIMAP_OPENED" and not IsShiftKeyDown() and GetTime() or nil
         if event == "TAXIMAP_OPENED" then
             ticker = C_Timer.NewTicker(LOOK_SECONDS, FlightMark.Update)
         elseif FlightMark.frame then

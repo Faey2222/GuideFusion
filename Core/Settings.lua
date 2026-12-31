@@ -103,6 +103,7 @@ Settings.PAGES = {
             under("worldRoute", number("worldSize", 100, 50, 200, 10, "%")),
             under("worldRoute", number("worldAlpha", 100, 20, 100, 5, "%")),
         } },
+        { key = "flight", items = { switch("flightAuto", false) } },
         { key = "behaviour", items = { foreign("otherPins") } },
     } },
     { key = "arrow", area = "ways", groups = {
@@ -138,6 +139,7 @@ Settings.PAGES = {
         { key = "size", items = {
             under("tracker", number("trackerWidth", 290, 220, 460, 10)),
             under("tracker", number("trackerSize", 100, 60, 160, 5, "%")),
+            under("tracker", number("trackerText", 100, 80, 150, 5, "%")),
             under("tracker", { key = "trackerGrow", kind = "choice", default = "growUp",
                 choices = { "growDown", "growUp" } }),
             under("tracker", switch("trackerLimit", true)),
@@ -157,6 +159,7 @@ Settings.PAGES = {
             switch("partyWindow", true),
             under("partyWindow", { key = "partyView", kind = "choice", default = "full", choices = { "full", "compact", "ultra" } }),
             under("partyWindow", number("partySize", 100, 60, 160, 5, "%")),
+            under("partyWindow", number("partyText", 100, 80, 150, 5, "%")),
             under("partyWindow", switch("partyLock", false)),
         } },
         { key = "behaviour", items = {

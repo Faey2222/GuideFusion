@@ -629,6 +629,72 @@ do
     current.elements = {} assert(ultra():find(GF.L.STEP_SILENT, 1, true))
     current.elements = before SW.signature = nil SW.Read()
 end
+-- what runs alongside stands in a box of its own above the step
+do
+    local F, real = SW.frame, source.GetState
+    local function lines(name, count) local all = {} for i = 1, count do all[i] = { text = name .. i, isDone = false, Toggle = function() end } end return all end
+    local many = 2
+    source.GetState = function(ahead) local s = real(ahead) s.steps = { { index = s.step, isMain = true, lines = lines("Main ", 2) }, { index = 1, isMain = false, lines = lines("Side ", many) } } return s end
+    local function row(text) for _, r in ipairs(SW.rows) do if r:IsShown() and r.text.text == text then return r end end end
+    local side = F.side GuideFusionDB.sideClosed = { compact = false }
+    for _, view in ipairs({ "full", "compact" }) do
+        S.Set("trackerView", view) many = 0 SW.signature = nil SW.Read() local height = F:GetHeight() assert(not side.frame:IsShown() and side:Above() == 0)
+        many = 2 SW.signature = nil SW.Read() local a, b = row("Side 1"), row("Main 1")
+        assert(side.frame:IsShown() and a:GetParent() == side.frame and b:GetParent() == F.content and a.mouse and b.mouse and F:GetHeight() == height, view)
+        -- the limit is one for the steps: the other window shows everything
+        S.Set("trackerLimit", true) S.Set("trackerMax", 260) many = 12 SW.signature = nil SW.Read()
+        assert(F:GetHeight() <= 260.5 and row("Side 12").mouse and side.frame:GetHeight() > 12 * 15 and row("Main 1").mouse, view)
+        S.Set("trackerMax", 500)
+    end
+    -- text of another size, in the window, the box and the list
+    do
+        S.Set("trackerView", "full") S.Set("trackerLimit", false) many = 2 SW.signature = nil SW.Read()
+        local sizes = {} local function size(text) return sizes[text] end
+        local texts = { row("Main 1").text, row("Side 1").text, F.placeName, side.frame.heading, SW.list.rows[1].number, SW.list.rows[1].parts[1].text } local before = {}
+        for _, text in ipairs({ F.name, unpack(texts) }) do text.SetFont = function(t, _, height) sizes[t] = height end end
+        S.Set("trackerText", 105) S.Set("trackerText", 100) SW.Read() for i, text in ipairs(texts) do before[i] = size(text) assert(before[i] >= 11, i) end
+        S.Set("trackerText", 150) SW.Read() for i, text in ipairs(texts) do assert(math.abs(size(text) - before[i] * 1.5) < 0.01, i) end assert(size(F.name) == nil)
+        S.Set("trackerText", 80) SW.Read() assert(math.abs(size(texts[1]) - before[1] * 0.8) < 0.01)
+        S.Set("trackerText", 100) S.Set("trackerLimit", true) SW.Read() for i, text in ipairs(texts) do assert(size(text) == before[i]) end
+        for _, text in ipairs({ F.name, unpack(texts) }) do text.SetFont = nil end
+    end
+    -- the smaller the view, the less of it: everything, the open tasks, only their number
+    do
+        local said, open, done = { text = "Slay them", isDone = false }, { text = "Claws: 1/8", isDone = false, Toggle = function() end }, { text = "Teeth 8/8", isDone = true, Toggle = function() end }
+        local usual = source.GetState
+        source.GetState = function(ahead) local s = real(ahead) s.steps = { { index = s.step, isMain = true, lines = { { text = "Travel there", isDone = false } } }, { index = 1, isMain = false, lines = { said, open, done } } } return s end
+        local function shown() local all = {} for _, r in ipairs(SW.rows) do if r:IsShown() and r.isSide then all[#all + 1] = r.text.text .. "=" .. r.count.text end end return table.concat(all, "|") end
+        local function about(r) return GF.Theme.WithoutColors(table.concat(r.about, "|")) end
+        S.Set("trackerView", "full") SW.Read() assert(shown() == "Claws=1/8", shown())
+        S.Set("trackerView", "compact") SW.Read() assert(shown() == "Claws=1/8", shown())
+        for _, r in ipairs(SW.rows) do if r:IsShown() and r.isSide then assert(about(r) == GF.L.ALONGSIDE .. "|Slay them|Claws: 1/8|Teeth 8/8", about(r)) end end
+        S.Set("trackerView", "ultra") SW.Read() assert(shown() == "" and row("Travel there") and F.meta.text:find(GF.L.MORE_OPEN:format(1), 1, true), F.meta.text)
+        assert(about(row("Travel there")):find("|Travel there|" .. GF.L.ALONGSIDE .. "|Slay them", 1, true), about(row("Travel there")))
+        -- a click on the heading leaves only that, also after a reload, and another brings the tasks back
+        S.Set("trackerView", "full") SW.Read() local head, high = side.frame.head, side.frame:GetHeight() head:Click()
+        assert(GuideFusionDB.sideClosed.full and side.frame:IsShown() and shown() == "" and side.frame:GetHeight() < high and head.count.text == GF.L.ALONGSIDE_OPEN:format(1))
+        head.scripts.OnEnter(head) assert(side.tasks[1] == "Claws: 1/8" and GF.Tip:IsShown()) head.scripts.OnLeave(head)
+        head:Click() assert(not GuideFusionDB.sideClosed.full and shown() == "Claws=1/8" and side.frame:GetHeight() == high)
+        -- the compact view begins closed, and each view keeps its own
+        GuideFusionDB.sideClosed = nil SW.signature = nil SW.Read() assert(shown() == "Claws=1/8") S.Set("trackerView", "compact") SW.Read() assert(shown() == "" and side.frame:IsShown())
+        head:Click() assert(shown() == "Claws=1/8") S.Set("trackerView", "full") SW.Read() head:Click() assert(shown() == "") S.Set("trackerView", "compact") SW.Read() assert(shown() == "Claws=1/8")
+        S.Set("trackerView", "full") SW.Read() head:Click() assert(shown() == "Claws=1/8")
+        -- the count can stand first, and a step without tasks still says what to do
+        open.text = "1/8 Claws" SW.signature = nil SW.Read() assert(shown() == "Claws=1/8", shown()) open.text = "Free the bear" SW.signature = nil SW.Read() assert(shown() == "Free the bear=", shown())
+        local toggles = { open.Toggle, done.Toggle } open.Toggle, done.Toggle = nil, nil SW.signature = nil SW.Read()
+        assert(row("Slay them") and row("Free the bear") and not row("Teeth 8/8")) open.Toggle, done.Toggle = unpack(toggles)
+        open.isDone = true S.Set("trackerView", "compact") SW.signature = nil SW.Read() assert(not side.frame:IsShown())
+        source.GetState = usual S.Set("trackerView", "full") SW.signature = nil SW.Read()
+    end
+    -- above the window, below it at the upper end of the screen
+    local points = { F:GetPoint() } many = 2
+    F:ClearAllPoints() F:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 300, 200) SW.signature = nil SW.Read() assert(side.side == "TOP" and side:Above() > 40)
+    F:ClearAllPoints() F:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 300, UIParent:GetHeight()) SW.Read() assert(side.side == "BOTTOM" and side:Above() == 0, side.side)
+    F:ClearAllPoints() F:SetPoint(unpack(points, 1, 5))
+    S.Set("trackerView", "ultra") SW.Read() assert(not F.side.frame:IsShown()) S.Set("trackerView", "full")
+    many = 0 SW.signature = nil SW.Read() assert(not F.side.frame:IsShown() and row("Main 1").top < 200)
+    source.GetState = real S.Set("trackerMax", 500) SW.signature = nil SW.Read()
+end
 -- running times
 RXPNS.StartTimer = function() end
 source.GetTimers() RXPNS.StartTimer(133, "Crossroads") RXPNS.StartTimer(5, "Wait") RXPNS.StartTimer(0, "nothing")
@@ -647,6 +713,14 @@ do
     GF.Flights.Create() CreateFrame = create GetNumRoutes = function() return 1 end TaxiGetNodeSlot = function() return 2 end
     open(nil, "TAXIMAP_OPENED") TakeTaxiNode(2) assert(GF.Flights.Current(), "no course") SW.Read() assert(shownRows(SW.bars) == 1, "not there at once")
     MOCK_TAXI = true SW.Read() assert(shownRows(SW.bars) == 1 and SW.bars[1].text.text == "There" and SW.bars[1].rest.text ~= "0:00", "no timer")
+    do -- RestedXP takes the flight for another one: only the chosen one is shown, other timers stay
+        local info, names = RXPNS.flightInfo, RXPCData.flightPaths
+        RXPNS.flightInfo, RXPCData.flightPaths = { dest = 80, startFlight = clock }, { [80] = "Ratchet" }
+        RXPNS.StartTimer(309, "Ratchet") RXPNS.StartTimer(40, "Wait") SW.signature = nil SW.Read()
+        assert(shownRows(SW.bars) == 2 and SW.bars[1].text.text == "There" and SW.bars[2].text.text == "Wait", "a flight to somewhere else")
+        local list = source.GetTimers() for _, t in ipairs(list) do t.till = 0 end source.GetTimers()
+        RXPNS.flightInfo, RXPCData.flightPaths = info, names SW.signature = nil SW.Read()
+    end
     print("  flight without suggestion: " .. SW.bars[1].rest.text)
     RXPNS.StartTimer(100, "There") SW.Read() assert(shownRows(SW.bars) == 1, "two timers for one flight")
     MOCK_TAXI = false clock = clock + 200 SW.Read() assert(shownRows(SW.bars) == 0 and not GF.Flights.Current())
@@ -718,6 +792,17 @@ do
     fire("TAXIMAP_OPENED") RunTimers() assert(tick) tick()
     local mark = GF.FlightMark.frame
     assert(mark and mark:IsShown() and mark:GetParent() == right and mark.label.text == "Camp Taurajo" and mark.mouse == false, "not marked")
+    do -- nothing takes off by itself unless the player wants it, and then only once, in time, with the money and without Shift
+        local flown, shift, money, now = {}, false, 100, GetTime
+        local oldShift, oldCost, oldMoney = IsShiftKeyDown, TaxiNodeCost, GetMoney
+        TakeTaxiNode, IsShiftKeyDown, TaxiNodeCost, GetMoney = function(slot) flown[#flown + 1] = slot end, function() return shift end, function() return 50 end, function() return money end
+        local function open(later) flown = {} fire("TAXIMAP_OPENED") if later then GetTime = function() return now() + later end end tick() tick() GetTime = now return #flown end
+        assert(S.Get("flightAuto") == false and open() == 0, "took off by itself")
+        S.Set("flightAuto", true) assert(open() == 1 and flown[1] == 3) assert(open(10) == 0, "much too late")
+        money = 10 assert(open() == 0) money = 100 shift = true assert(open() == 0) shift = false
+        S.Set("flightAuto", false) assert(open() == 0) TakeTaxiNode, IsShiftKeyDown, TaxiNodeCost, GetMoney = nil, oldShift, oldCost, oldMoney
+        fire("TAXIMAP_OPENED") tick()
+    end
     -- the newer flight map has pins instead of numbered buttons
     TaxiFrame:Hide() local pin = CreateFrame("Button") pin.taxiNodeData = { slotIndex = 3 }
     FlightMapFrame = CreateFrame("Frame") FlightMapFrame.EnumeratePinsByTemplate = function() return pairs({ [pin] = true }) end

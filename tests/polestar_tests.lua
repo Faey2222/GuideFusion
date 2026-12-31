@@ -294,7 +294,7 @@ do
     assert(star.QoL.On("flightHighlight") == false and type(star.QoL.On("flightAutoOpen")) == "boolean")
     local kept = star.Get star.Get = function() return true end
     assert(star.QoL.On("flightHighlight") == false)
-    P.SetVisible(true, false, false, false, false) assert(star.QoL.On("flightHighlight") == true) star.Get = kept
+    P.SetVisible(true, false, false, false, false) assert(star.QoL.On("flightHighlight") == true and star.Get("qol.flightAutoTake") and star.QoL.On("flightAutoTake") == false) star.Get = kept
     -- its sounds, with the real functions as well
     local played, sound, file = 0, PlaySound, PlaySoundFile
     PlaySound = function() played = played + 1 return true end PlaySoundFile = PlaySound

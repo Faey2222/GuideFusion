@@ -30,7 +30,7 @@ local PADDING, GAP, LINE_GAP = 14, 6, 7
 -- Columns: sign, text, box to tick off.
 local ICON, BOX, BUTTON = 14, 14, 22
 local TEXT_LEFT, BOX_ROOM = PADDING + ICON + 9, BOX + 10
-local PLACE_HEIGHT, FOOTER = 38, 26
+local PLACE_HEIGHT, PLACE_LINE, FOOTER = 38, 19, 26
 local TIMER_HEIGHT, TIMER_LINE = 26, 2
 local ORIGIN_HEIGHT = 22
 local SMALL_TOP, META_HEIGHT = 5, 22
@@ -185,6 +185,7 @@ function StepWindow.Create()
     frame.content = content
     StepWindow.scroll, StepWindow.range = 0, 0
     StepWindow.scrollBar = ns.ScrollBar.New(frame.body, function(share) StepWindow.ScrollTo(share * StepWindow.range) end, Theme.guide)
+    frame.side = ns.SideBox.New(frame)
     frame.headRule, frame.footRule = Theme.Rule(frame, Theme.guide), Theme.Rule(frame, Theme.guide)
     ---@type (Texture|table)[]
     frame.rules = {}
@@ -280,6 +281,7 @@ function StepWindow.GetRow(index)
     row.text = Theme.Text(row, "body", Theme.guide.text)
     row.text:SetWordWrap(true)
     row.text:SetSpacing(2)
+    row.count = Theme.Text(row, "note", Theme.guide.accent)
     row:SetScript("OnEnter", function()
         local action = row.tip or row.line and row.line.Toggle and (row.line.isDone and L.LINE_REOPEN or L.LINE_DONE)
         if action then
@@ -423,6 +425,8 @@ function StepWindow.Read(isBrief)
                 -- It knows the time to the second, but only begins once the character is in the air.
                 flight = { text = flight.text, from = flight.from, till = timers[i].till }
                 table.remove(timers, i)
+            elseif timers[i].isFlight then
+                table.remove(timers, i)
             end
         end
         flight.icon = "flight"
@@ -451,6 +455,7 @@ function StepWindow.Read(isBrief)
         StepWindow.UpdateTimers(timers)
     end
     ns.GuideTabs.Place()
+    frame.side:Place()
     if source and not isSmall and view == "full" and state.total > 0 then
         if not isBrief then
             StepWindow.list:Read(source, state.step, Settings.Get("trackerWidth") - 2, StepWindow.listHeight)
@@ -499,6 +504,7 @@ function StepWindow.DrawSmall(state)
         frame.place, frame.body, frame.headRule, frame.footRule, frame.meta, frame.bar, frame.share }) do
         part:Hide()
     end
+    frame.side:Hide()
     StepWindow.PlaceOrigin(nil, 0)
     StepWindow.PlaceTimers({}, 0)
     if StepWindow.wait then
@@ -544,14 +550,17 @@ function StepWindow.DrawPlace(state, top)
     if not name then
         return top
     end
-    frame.placeIcon:SetPoint("TOPLEFT", PADDING - 1, -top - 3)
+    local scale = Theme.StepTextScale()
+    Theme.StyleText(frame.placeName, "place", Theme.guide.bright, scale)
+    Theme.StyleText(frame.placeNote, "small", Theme.guide.muted, scale)
+    frame.placeIcon:SetPoint("TOPLEFT", PADDING - 1, -top - 3 - PLACE_LINE * (scale - 1) / 2)
     frame.placeName:SetPoint("TOPLEFT", TEXT_LEFT, -top)
     frame.placeName:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
     frame.placeName:SetText(name)
-    frame.placeNote:SetPoint("TOPLEFT", TEXT_LEFT, -top - 19)
+    frame.placeNote:SetPoint("TOPLEFT", TEXT_LEFT, -top - PLACE_LINE * scale)
     frame.placeNote:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
     frame.placeNote:SetText(note)
-    return top + (note ~= "" and PLACE_HEIGHT or PLACE_HEIGHT - 14)
+    return top + (note ~= "" and PLACE_HEIGHT or PLACE_HEIGHT - 14) * scale
 end
 
 --- How far the guide is, at the lower end; in the smallest view only a line.
@@ -575,8 +584,8 @@ function StepWindow.DrawProgress(state, isUltra)
     frame.bar:SetShare(share)
 end
 
---- What the smallest view shows: the first task to tick off, and what the guide says about it.
---- The current step comes before those that run alongside.
+--- What the smallest view shows: the first task of the current step to tick off, and what the guide says about it.
+--- What runs alongside is only counted, or else it would take the place of a step without tasks.
 ---@param state GFGuideState
 ---@return GFActiveStep|nil step
 ---@return GFStepLine|nil task    without one there is only the text
@@ -588,40 +597,43 @@ local function firstTask(state)
     ---@type GFActiveStep|nil, GFStepLine|nil
     local spareStep, spare
     local open = 0
-    for _, isMain in ipairs({ true, false }) do
-        for _, step in ipairs(state.steps) do
-            ---@type GFStepLine|nil
-            local said
-            for _, line in ipairs((step.isMain == true) == isMain and step.lines or {}) do
-                if line.Toggle and not line.isDone then
-                    open = open + 1
-                    if not task then
-                        found, task, advice = step, line, said
-                    end
-                elseif not line.Toggle and not line.isHint then
-                    said = line
+    for _, step in ipairs(state.steps) do
+        ---@type GFStepLine|nil
+        local said
+        for _, line in ipairs(step.lines) do
+            if line.Toggle and not line.isDone then
+                open = open + 1
+                if step.isMain and not task then
+                    found, task, advice = step, line, said
                 end
-                -- Better the text of a step without tasks than one that is ticked off.
-                if not spare or spare.isHint and not line.isHint or spare.Toggle and not line.Toggle and not line.isHint then
-                    spareStep, spare = step, line
-                end
+            elseif not line.Toggle and not line.isHint then
+                said = line
+            end
+            -- Better the text of a step without tasks than one that is ticked off.
+            if step.isMain and (not spare or spare.isHint and not line.isHint
+                or spare.Toggle and not line.Toggle and not line.isHint) then
+                spareStep, spare = step, line
             end
         end
     end
     if not task then
-        return spareStep, nil, spare, 0
+        return spareStep, nil, spare, open
     end
     return found, task, advice, open - 1
 end
 
---- Everything the current steps say, for the tooltip of the smallest view.
----@param state GFGuideState
+--- Everything the given steps say, for a tooltip.
+---@param title string
+---@param steps GFActiveStep[]
 ---@return string[]
-local function wholeStep(state)
-    local texts = { state.total > 0 and L.STEP_OF:format(state.step, state.total) or state.name }
+local function wholeSteps(title, steps)
+    local texts = { title }
     ---@type string|nil
     local quest
-    for _, step in ipairs(state.steps) do
+    for i, step in ipairs(steps) do
+        if not step.isMain and i > 1 and steps[i - 1].isMain then
+            texts[#texts + 1] = Theme.InColor(L.ALONGSIDE, Theme.guide.accent)
+        end
         for _, line in ipairs(step.lines) do
             local text = Theme.WithoutColors(line.text)
             if line.quest and line.quest ~= quest then
@@ -656,7 +668,7 @@ function StepWindow.DrawTask(add, state)
     if step and task then
         rows[#rows + 1] = StepWindow.AddLine(add, step, task)
     end
-    local about = wholeStep(state)
+    local about = wholeSteps(state.total > 0 and L.STEP_OF:format(state.step, state.total) or state.name, state.steps)
     for _, row in ipairs(rows) do
         row.about = about
     end
@@ -679,6 +691,7 @@ function StepWindow.DrawMeta(state, more, top)
     local parts = { ("%d / %d"):format(state.step, state.total) }
     parts[#parts + 1] = more > 0 and Theme.InColor(L.MORE_OPEN:format(more), Theme.guide.accent) or nil
     parts[#parts + 1] = zone
+    Theme.StyleText(frame.meta, "small", Theme.guide.muted, Theme.StepTextScale())
     frame.meta:SetText(table.concat(parts, "  ·  "))
     frame.meta:SetPoint("LEFT", frame, "TOPLEFT", TEXT_LEFT + 1, -top - META_HEIGHT / 2)
     frame.meta:SetWidth(Settings.Get("trackerWidth") - TEXT_LEFT - PADDING)
@@ -720,7 +733,8 @@ function StepWindow.Draw(state, timers, ride)
     -- What runs right now comes first, as a strip from edge to edge.
     top = StepWindow.PlaceWait(StepWindow.PlaceTimers(timers, top))
     top = top + (isUltra and hasStrip and SMALL_TOP or 0)
-    local bodyTop, more = top, 0
+    -- Where the next row goes.
+    local home, more, scale = frame.content, 0, Theme.StepTextScale()
 
     ---@param text string
     ---@param role GFTextRole
@@ -728,14 +742,19 @@ function StepWindow.Draw(state, timers, ride)
     ---@param icon string|nil  Media name, "" for its room without a sign
     ---@param iconColor GFColor|nil
     ---@param box "box"|"box-on"|nil  to tick off
+    ---@param count string|nil  at the right; the text then has only one line
     ---@return Button|table
-    local function add(text, role, color, icon, iconColor, box)
+    local function add(text, role, color, icon, iconColor, box, count)
         used = used + 1
         local row = StepWindow.GetRow(used)
         row.line, row.onClick, row.tip, row.about = nil, nil, nil, nil
-        Theme.StyleText(row.text, role, color)
+        row.isSide = home ~= frame.content
+        if row:GetParent() ~= home then
+            row:SetParent(home)
+        end
+        Theme.StyleText(row.text, role, color, scale)
         -- Sign and box stand at the middle of the first line, whatever the size of the text.
-        Theme.StyleText(frame.ruler, role, color)
+        Theme.StyleText(frame.ruler, role, color, scale)
         frame.ruler:SetText("Ag")
         local lineHeight = frame.ruler:GetStringHeight()
         local firstLine = math.max(ICON, lineHeight)
@@ -743,7 +762,14 @@ function StepWindow.Draw(state, timers, ride)
         local left = icon and TEXT_LEFT or PADDING
         row.text:ClearAllPoints()
         row.text:SetPoint("TOPLEFT", left, -middle + lineHeight / 2)
-        row.text:SetWidth(width - left - PADDING - BOX_ROOM)
+        row.count:SetShown(count ~= nil)
+        if count then
+            Theme.StyleText(row.count, role, Theme.guide.accent, scale)
+            row.count:SetText(count)
+            row.count:SetPoint("RIGHT", row, "TOPRIGHT", -PADDING - BOX_ROOM, -middle)
+        end
+        row.text:SetWordWrap(count == nil)
+        row.text:SetWidth(width - left - PADDING - BOX_ROOM - (count and row.count:GetStringWidth() + GAP or 0))
         row.text:SetText(text)
         local hasIcon = icon ~= nil and icon ~= ""
         row.icon:SetShown(hasIcon)
@@ -767,6 +793,17 @@ function StepWindow.Draw(state, timers, ride)
         top = top + height
         return row
     end
+
+    -- What runs alongside has a window of its own.
+    local bodyTop, side = top, frame.side
+    home, top = side.frame, side.ABOVE
+    local alongside = not isUltra and StepWindow.AddAlongside(add, state) or {}
+    if #alongside > 0 then
+        side:Show(width, top, alongside)
+    else
+        side:Hide()
+    end
+    home, top = frame.content, bodyTop
 
     if state.problem then
         top = top + (isUltra and 0 or GAP)
@@ -801,11 +838,8 @@ function StepWindow.Draw(state, timers, ride)
         else
             StepWindow.DrawPlace(state, top)
         end
-        StepWindow.AddSteps(add, state, true)
+        StepWindow.AddCurrent(add, state)
         top = top + (hasSteps and GAP or 0)
-        if StepWindow.AddSteps(add, state, false) then
-            top = top + GAP
-        end
         if #state.following > 0 then
             rule()
             top = top + GAP
@@ -881,8 +915,8 @@ function StepWindow.ScrollTo(offset)
     local first = StepWindow.bodyTop + offset
     for _, row in ipairs(StepWindow.rows) do
         if row:IsShown() then
-            local above = math.max(0, first - row.top)
-            local under = math.max(0, row.top + row:GetHeight() - first - height)
+            local above = row.isSide and 0 or math.max(0, first - row.top)
+            local under = row.isSide and 0 or math.max(0, row.top + row:GetHeight() - first - height)
             local isInSight = above + under < row:GetHeight()
             row:EnableMouse(isInSight)
             row:SetHitRectInsets(0, 0, isInSight and above or 0, isInSight and under or 0)
@@ -890,24 +924,77 @@ function StepWindow.ScrollTo(offset)
     end
 end
 
+---@param line GFStepLine
+---@return boolean
+local function isWantedLine(line)
+    return not line.isDone or Settings.Get("trackerDone")
+end
+
 ---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil): table
 ---@param state GFGuideState
----@param isMain boolean  the current step, or those that run alongside
----@return boolean hasAny
-function StepWindow.AddSteps(add, state, isMain)
-    local hasAny = false
+function StepWindow.AddCurrent(add, state)
     for _, step in ipairs(state.steps) do
-        for _, line in ipairs((step.isMain == true) == isMain and step.lines or {}) do
-            if not line.isDone or Settings.Get("trackerDone") then
-                if not isMain and not hasAny then
-                    add(L.ALONGSIDE, "small", Theme.guide.muted, "")
-                end
-                hasAny = true
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            if isWantedLine(line) then
                 StepWindow.AddLine(add, step, line)
             end
         end
     end
-    return hasAny
+end
+
+--- Lets counts like "3/8" stand out, in green once they are full.
+---@param text string
+---@return string
+local function withCounts(text)
+    if text:find("|T", 1, true) then
+        return text -- numbers of a picture
+    end
+    return (text:gsub("%f[%d](%d+)/(%d+)%f[%D]", function(done, wanted)
+        return Theme.InColor(done .. "/" .. wanted, done == wanted and Theme.guide.done or Theme.guide.accent)
+    end))
+end
+
+--- "Claws: 2/8" or "2/8 Claws" in two parts.
+---@param text string
+---@return string name
+---@return string count  empty without
+local function splitCount(text)
+    local name, count = text:match("^(.-)%s*:?%s*(%d+/%d+)%s*$")
+    if not name or name == "" then
+        count, name = text:match("^%s*(%d+/%d+)%s+(.+)$")
+    end
+    return name or text, count or ""
+end
+
+--- What runs alongside the current step: a line for each open task. What the guide says about them is in their
+--- tooltips, because it mostly says the same in more words. Only a step without tasks shows its text.
+---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil, count: string|nil): table
+---@param state GFGuideState
+---@return string[] open
+function StepWindow.AddAlongside(add, state)
+    ---@type string[]
+    local open = {}
+    local isClosed = ns.SideBox.IsClosed()
+    for _, step in ipairs(state.steps) do
+        local hasTasks = false
+        for _, line in ipairs(step.lines) do
+            hasTasks = hasTasks or line.Toggle ~= nil
+        end
+        for _, line in ipairs(step.isMain and {} or step.lines) do
+            if not line.isDone and (line.Toggle or not hasTasks) then
+                local text = Theme.WithoutColors(line.text)
+                open[#open + 1] = text
+                if not isClosed and line.Toggle then
+                    local name, count = splitCount(text)
+                    local row = add(name, "note", Theme.guide.text, nil, nil, "box", count)
+                    row.line, row.about = line, wholeSteps(L.ALONGSIDE, { step })
+                elseif not isClosed then
+                    add(withCounts(line.text), "note", line.isHint and Theme.guide.hint or Theme.guide.text).line = line
+                end
+            end
+        end
+    end
+    return open
 end
 
 ---@type { name: string, step: number, total: number, done: number, open: GFNodeKind|nil }|nil
@@ -1158,18 +1245,6 @@ function StepWindow.UpdateTimers(timers)
     end
 end
 
---- Lets counts like "3/8" stand out, in green once they are full.
----@param text string
----@return string
-local function withCounts(text)
-    if text:find("|T", 1, true) then
-        return text -- numbers of a picture
-    end
-    return (text:gsub("%f[%d](%d+)/(%d+)%f[%D]", function(done, wanted)
-        return Theme.InColor(done .. "/" .. wanted, done == wanted and Theme.guide.done or Theme.guide.accent)
-    end))
-end
-
 ---@param add fun(text: string, role: GFTextRole, color: GFColor, icon: string|nil, iconColor: GFColor|nil, box: string|nil): table
 ---@param step GFActiveStep
 ---@param line GFStepLine
@@ -1210,6 +1285,7 @@ function StepWindow.ApplyAlpha()
     frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] * alpha)
     frame.facets:SetAlpha(alpha)
     frame.border:SetAlpha(alpha)
+    frame.side:SetAlpha(alpha)
     StepWindow.list.ground:SetAlpha(alpha * StepWindow.list.ground.strength)
 end
 
