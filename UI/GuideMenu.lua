@@ -37,7 +37,7 @@ local function guideRow(ref, activeId)
     local name, range, fit = Theme.GuideName(ref.name, ref)
     return {
         text = name, badge = range or Theme.NO_LEVELS, badgeColor = fit,
-        color = ref.id == activeId and Theme.colors.accent or nil,
+        color = ref.id == activeId and Theme.colors.accent or nil, isDone = ns.Progress.IsCompleted(ref),
         onClick = function()
             if ref.id ~= activeId then
                 start(ref)
@@ -83,6 +83,7 @@ local function addSeries(rows, entries, origin)
         rows[#rows + 1] = {
             text = route and Theme.RouteName(route.name) or Origins.SeriesName(group.name, origin),
             icon = route and "waypoint" or "book", color = isActive and Theme.colors.accent or nil,
+            isDone = Origins.IsCompleted(group),
             submenu = function() return groupRows(group, route) end,
         }
         current = isActive and #rows or current

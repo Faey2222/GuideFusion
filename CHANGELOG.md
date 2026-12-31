@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.35.3
+
+- Your dynamic guides and those of DungeonJournal close once their last step is done, and a message says so. The guide in
+  the next tab goes on. Your own guides stay in the lists, and DungeonJournal offers the dungeon again, with the quests
+  that are open by then.
+- Guides you have completed have a green tick in all lists and step back a little, also those of RestedXP, Polestar and
+  DungeonJournal. What counts is that nearly all of their quests are done; the tooltip says how many.
+- While GuideFusion reads guides in the background, RestedXP no longer writes "Error trying to include guide" to the chat.
+
 ## 0.35.2
 
 - The setup says "After reload" for an addon it has just switched on, no longer "Does not load".

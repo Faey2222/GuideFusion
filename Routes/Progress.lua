@@ -95,6 +95,66 @@ function Progress.IsFinished(done, total)
     return done ~= nil and total > 0 and done / total >= FINISHED
 end
 
+-- Quests are never taken back, so a completed guide has to be counted only once.
+---@type table<string, string>  key -> revision
+local completed = {}
+
+--- Remembers that the player went through an own guide to its end, whatever its quests say.
+---@param route GFRoute
+function Progress.MarkCompleted(route)
+    GuideFusionRoutes.completed = GuideFusionRoutes.completed or {}
+    GuideFusionRoutes.completed[route.id] = route.version
+end
+
+--- Quests of a guide that are done, and all there are.
+---@param ref GFGuideRef
+---@return number|nil done  nil while unknown
+---@return number total
+function Progress.CountOf(ref)
+    local source = ns.Sources.Get(ref.sourceId)
+    if source and source.CountDone then
+        return source.CountDone(ref)
+    end
+    return Progress.Of(ref)
+end
+
+--- Whether the character is done with a guide. The running one is not yet.
+---@param ref GFGuideRef
+---@return boolean
+function Progress.IsCompleted(ref)
+    local active = ns.Sources.GetActive()
+    if active and active.id == ref.id then
+        return false
+    end
+    local key, marks = keyOf(ref), GuideFusionRoutes and GuideFusionRoutes.completed
+    if completed[key] == ref.revision then
+        return true
+    end
+    local route = marks and ns.Routes.Of(ref)
+    if route and marks[route.id] == route.version then
+        return true
+    end
+    local isFinished = Progress.IsFinished(Progress.CountOf(ref))
+    completed[key] = isFinished and ref.revision or nil
+    return isFinished
+end
+
+--- Guides the character may have done already, but whose quests are not known yet. Those for higher levels cannot be.
+---@param refs GFGuideRef[]
+---@return GFGuideRef[]
+function Progress.Uncounted(refs)
+    local level = UnitLevel("player")
+    ---@type GFGuideRef[]
+    local candidates = {}
+    for _, ref in ipairs(refs) do
+        local source, low = ns.Sources.Get(ref.sourceId), ns.RouteAdapter.Levels(ref)
+        if source and not source.CountDone and (not low or low <= level) then
+            candidates[#candidates + 1] = ref
+        end
+    end
+    return Progress.Pending(candidates)
+end
+
 ---@param refs GFGuideRef[]
 ---@return GFGuideRef[]
 function Progress.Pending(refs)

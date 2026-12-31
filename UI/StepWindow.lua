@@ -915,6 +915,11 @@ local progress
 ---@type table<string, boolean>  tasks to tick off, and whether they were done
 local finished = {}
 
+--- The guide was closed, which is no progress in the one that comes after it.
+function StepWindow.ForgetProgress()
+    progress, finished = nil, {}
+end
+
 --- A sound for whatever was finished, but not for jumping around in the guide.
 ---@param state GFGuideState
 ---@return boolean isNewStep

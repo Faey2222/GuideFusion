@@ -221,3 +221,16 @@ if ForeverDungeonJournal_NS then
     print(("  %d routes of DungeonJournal started"):format(count))
     assert(count > 0)
 end
+
+-- and close when their last step is done, with the own engine as well
+if ForeverDungeonJournal_NS then
+    local route = R.list[(A.Progress())]
+    local id = route.id
+    source.SetStep(#E.currentGuide.steps) RunTimers() GF.Ending.Look() GF.Ending.Look() assert(R.list[id], "closed too early")
+    for _, step in ipairs(E.RXPFrame.activeSteps) do
+        for _, element in ipairs(step.elements) do element.skip = true end
+        step.completed = true
+    end
+    GF.Ending.Look() GF.Ending.Look() RunTimers()
+    assert(not R.list[id] and not A.Progress() and GuideFusionToast:IsShown(), "stays at the last step")
+end

@@ -145,6 +145,14 @@ function Window:GuideRow(ref, mode)
     if info and #info.optional > 0 then
         notes[#notes + 1] = L.OPTIONAL_DUNGEONS:format(table.concat(info.optional, ", "))
     end
+    local isCompleted = Progress.IsCompleted(ref)
+    local done, total = Progress.CountOf(ref)
+    if isCompleted then
+        table.insert(notes, 2, L.COMPLETED)
+    end
+    if done and done > 0 then
+        notes[#notes + 1] = L.QUESTS_DONE_LONG:format(done, total)
+    end
     local isShown = self.ref ~= nil and self.ref.id == ref.id
     local name, range, fit = Theme.GuideName(ref.name, ref)
     if info and info.low or not range then
@@ -153,7 +161,10 @@ function Window:GuideRow(ref, mode)
     return {
         text = ref.name, label = name, badge = range or Theme.NO_LEVELS, badgeColor = fit, note = table.concat(notes, "\n"),
         tail = isActive and L.RUNNING_SHORT or nil, isRunning = isActive,
-        tailIcon = not isActive and visitsDungeon and "dungeon" or nil, tailColor = Theme.colors.muted,
+        -- What is done steps back, the tick says why.
+        tailIcon = isCompleted and "done" or not isActive and visitsDungeon and "dungeon" or nil,
+        tailColor = isCompleted and Theme.colors.done or Theme.colors.muted,
+        color = isCompleted and not isShown and Theme.colors.muted or nil,
         isSelected = isShown,
         action = Favorites.Has(ref) and {
             icon = "star-on", color = Theme.colors.accent, hint = L.FAVORITE_REMOVE, onClick = function() self:ToggleFavorite(ref) end,
@@ -319,7 +330,6 @@ function Window:AddRecommended(rows, refs)
     self:AddSections(rows, Origins.Split(fitting), hasTitles and MAX_OF_SOURCE or MAX_RECOMMENDED, hasTitles, function(ref)
         local advice, row = adviceOf[ref], self:GuideRow(ref, "guides")
         if advice.done and advice.done > 0 then
-            row.note = row.note .. "\n" .. L.QUESTS_DONE_LONG:format(advice.done, advice.total)
             row.tail = row.tail or L.DONE_SHARE:format(advice.done / advice.total * 100)
         end
         row.note = row.note .. "\n" .. L.REACH:format(Advisor.Reach(ref))
@@ -343,6 +353,22 @@ function Window:CountQuests(refs)
     Progress.Read(refs, function()
         self.isCounting = false
         if self.mode == "guides" and self.category == "recommended" and self.query == "" then
+            self:ShowGuides()
+        end
+    end)
+end
+
+--- Finds out which guides are done already, then shows the list with their ticks.
+---@param refs GFGuideRef[]
+function Window:FindCompleted(refs)
+    local uncounted = not self.isCounting and Progress.Uncounted(refs) or {}
+    if #uncounted == 0 then
+        return
+    end
+    self.isCounting = true
+    Progress.Read(uncounted, function()
+        self.isCounting = false
+        if self.mode == "guides" and self.frame:IsShown() and not self.isCreating and not self.panel.route then
             self:ShowGuides()
         end
     end)
@@ -383,10 +409,12 @@ function Window:AddGroupRows(rows, group, route, refs, origin)
     local onRightClick = route and function() self:ShowRouteMenu(route, group.refs[1]) end or nil
     local label = not route and Origins.SeriesName(group.name, origin) or nil
     local indent = origin and GROUP_INDENT or nil
+    local isCompleted = Origins.IsCompleted(group)
     rows[#rows + 1] = {
         text = route and Theme.RouteName(route.name) or group.name, label = label, indent = indent,
         isGroup = true, isOpen = isOpen == true, tail = tostring(#refs),
-        color = active and Origins.Holds(group, active) and Theme.colors.accent or nil,
+        tailIcon = isCompleted and "done" or nil,
+        color = active and Origins.Holds(group, active) and Theme.colors.accent or isCompleted and Theme.colors.muted or nil,
         onRightClick = onRightClick,
         action = route and {
             icon = "trash", hint = L.GUIDE_DELETE, onClick = function() self.menu:Show(self:DeleteRows(route)) end,
@@ -522,6 +550,8 @@ function Window:ShowGuides()
     self.list:SetRows(rows, self.query ~= "" and "matches" or "guides:" .. self.category)
     if #pending > 0 then
         self:ScanDungeons(refs, pending)
+    elseif not isIdeal then
+        self:FindCompleted(refs)
     end
 end
 

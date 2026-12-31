@@ -919,6 +919,9 @@ function Routes.Delete(route)
     Adapter.Unregister(route)
     Routes.list[route.id] = nil
     store().list[route.id] = nil
+    if store().completed then
+        store().completed[route.id] = nil
+    end
     if store().active == route.id then
         store().active = nil
     end

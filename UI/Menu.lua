@@ -24,6 +24,7 @@ ns.Menu = Menu
 ---@field icon string|nil        Media name
 ---@field badge string|nil       small sign before the text
 ---@field badgeColor GFColor|nil
+---@field isDone boolean|nil     a tick at the right edge
 ---@field isRule boolean|nil     only a line
 ---@field onClick fun()|nil      without this and a submenu: a heading
 ---@field submenu nil|fun(): GFMenuRow[], number|nil  rows of the menu beside it, and the one that shall be in sight
@@ -102,6 +103,8 @@ function Menu:GetButton(index)
         button.arrow = Theme.Texture(button, "ARTWORK", Theme.Media("expand"), Theme.colors.muted)
         button.arrow:SetSize(ARROW, ARROW)
         button.arrow:SetPoint("RIGHT", -INSET + 2, 0)
+        button.tick = Theme.Texture(button, "ARTWORK", Theme.Media("done"), Theme.colors.done)
+        button.tick:SetSize(ICON, ICON)
         button.rule = Theme.Rule(button)
         button.rule:SetPoint("LEFT", INSET, 0)
         button.rule:SetPoint("RIGHT", -INSET, 0)
@@ -204,6 +207,8 @@ local function dress(button, item)
     button.rule:SetShown(item.isRule == true)
     button.label:SetShown(not item.isRule)
     button.arrow:SetShown(item.submenu ~= nil)
+    button.tick:SetShown(item.isDone == true)
+    button.tick:SetPoint("RIGHT", -INSET + 2 - (item.submenu and ARROW_ROOM - 4 or 0), 0)
     button.icon:SetShown(item.icon ~= nil)
     if item.icon then
         button.icon:SetTexture(Theme.Media(item.icon))
@@ -266,6 +271,7 @@ function Menu:Fill(rows, first)
         if row.text then
             ruler:SetText(row.text)
             width = math.max(width, math.ceil(ruler:GetStringWidth()) + INSET * 2 + (row.submenu and ARROW_ROOM or 0)
+                + (row.isDone and ICON_ROOM or 0)
                 + (row.icon and ICON_ROOM or row.badge and badge:GetWidth() + BADGE_GAP or 0))
         end
     end

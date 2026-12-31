@@ -142,6 +142,7 @@
 ---@field isCatalog boolean|nil  only offers guides: a started one becomes a route of the player
 ---@field group string|nil        under which a catalog lists its guides
 ---@field GetOffers (fun(): GFGuideRef[])|nil  all guides of a catalog, a started one as the route made from it
+---@field CountDone (fun(ref: GFGuideRef): number, number)|nil  quests done and all there are, for a catalog whose guides only hold what is left
 ---@field Adopt (fun(ref: GFGuideRef): GFGuideRef|nil, string|nil)|nil  makes that route, only for a catalog
 ---@field IsAvailable fun(): boolean
 ---@field GetGuides fun(): GFGuideRef[]

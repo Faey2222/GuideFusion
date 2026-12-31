@@ -91,6 +91,18 @@ function Origins.Offered()
     return groups
 end
 
+--- Whether the character is done with every guide of a series.
+---@param group GFGuideGroup
+---@return boolean
+function Origins.IsCompleted(group)
+    for _, ref in ipairs(group.refs) do
+        if not ns.Progress.IsCompleted(ref) then
+            return false
+        end
+    end
+    return #group.refs > 0
+end
+
 ---@param group GFGuideGroup
 ---@param ref GFGuideRef
 ---@return boolean

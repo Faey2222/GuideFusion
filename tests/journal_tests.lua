@@ -155,6 +155,72 @@ do
     GuideFusionRoutes.tabs, loaded = nil, nil RXPNS.LoadGuide(RXPNS, RXPNS.emptyGuide or { empty = true, steps = {} }) loaded = nil
 end
 
+-- the last step is done: the guide closes with a message, the one in the next tab goes on
+do
+    local C, Fav, W = GF.Sources.Get("journal"), GF.Favorites, GF.MainWindow
+    local refs = {} for _, r in ipairs(C.GetGuides()) do if #refs < 2 and #C.ReadChapter(r).nodes > 0 then refs[#refs + 1] = r end end
+    local offered = #C.GetGuides()
+    assert(T.Open(refs[1])) RunTimers() local first = R.list[loaded.gfroute]
+    Fav.Toggle(refs[2])
+    assert(T.Open(refs[2])) RunTimers() local second = R.list[loaded.gfroute] assert(first ~= second and #T.List() == 2)
+    local frame = RXPNS.RXPFrame RXPNS.RXPFrame = { activeSteps = {} }
+    local function last() local g = RXPNS.currentGuide RXPNS.SaveGuideProgress(g, #g.steps) return g.steps[#g.steps] end
+    local function toast(i) return GuideFusionToast.lines[i]:GetText() end
+    GF.Ending.Look() GF.Ending.Look() assert(R.list[second.id], "closed at the first step")
+    local step = last() GF.Ending.Look() GF.Ending.Look() assert(R.list[second.id], "closed before the last step was done")
+    step.completed = true
+    local beside = { active = true } RXPNS.RXPFrame.activeSteps = { beside }
+    GF.Ending.Look() GF.Ending.Look() assert(R.list[second.id], "closed while something is open alongside")
+    RXPNS.RXPFrame.activeSteps = { step }
+    MOCK_COMBAT = true GF.Ending.Look() GF.Ending.Look() assert(R.list[second.id], "closed in combat") MOCK_COMBAT = nil
+    GF.Ending.Look() RunTimers()
+    assert(not R.list[second.id] and R.list[first.id] and #T.List() == 1 and loaded.gfroute == first.id, "the other tab does not go on")
+    assert(GuideFusionToast:IsShown() and toast(1) == GF.L.GUIDE_DONE and toast(2) == second.name and toast(3):find(first.name, 1, true), toast(3))
+    assert(Fav.Has(refs[2]), "the star is lost") Fav.Toggle(refs[2])
+    -- the only one: nothing is left open, also in the main window
+    if not W.frame:IsShown() then W:Toggle() end W:Open(A.RefOf(first, 1)) RunTimers()
+    last().completed = true RXPNS.RXPFrame.activeSteps = {}
+    GF.Ending.Look() assert(R.list[first.id]) GF.Ending.Look() RunTimers()
+    assert(not R.list[first.id] and #T.List() == 0 and not GF.Sources.GetActive() and not W.ref, "stays open")
+    assert(toast(2) == first.name and toast(3) == GF.L.GUIDE_DONE_NOTE and #C.GetGuides() == offered)
+    -- an own guide closes as well, but is kept with its star
+    local own = assert(D.Build(refs[1].handle.names)) own.origin = nil assert(R.Save(own)) assert(GF.Sources.Activate(A.RefOf(own, 1)))
+    RunTimers() T.Sync() local ref = A.RefOf(own, 1) Fav.Toggle(ref)
+    last().completed = true GF.Ending.Look() GF.Ending.Look() RunTimers()
+    assert(R.list[own.id] and Fav.Has(ref) and not GF.Sources.GetActive() and #T.List() == 0, "an own guide is lost or stays open")
+    assert(toast(1) == GF.L.GUIDE_DONE and toast(2) == own.name) Fav.Toggle(ref)
+    -- it has a tick now, until it is changed
+    assert(GF.Progress.IsCompleted(ref) and GF.Origins.IsCompleted({ refs = { ref } }) and W:GuideRow(ref, "guides").tailIcon == "done")
+    own.version = own.version + 1 assert(not GF.Progress.IsCompleted(ref)) own.version = own.version - 1
+    assert(GF.Sources.Activate(ref) and not GF.Progress.IsCompleted(ref), "the running one is done") A.Stop()
+    -- with a chapter to come it goes on, and guides of other addons are left alone
+    assert(GF.Sources.Activate(ref)) last().completed = true RXPNS.currentGuide.next = "x" GF.Ending.Look() GF.Ending.Look() assert(A.Progress() == own.id)
+    RXPNS.currentGuide.next, RXPNS.currentGuide.gfroute = nil, nil GF.Ending.Look() GF.Ending.Look() assert(GF.Sources.GetActive(), "closes a foreign guide")
+    A.Stop() R.Delete(own) assert(not GuideFusionRoutes.completed[own.id])
+    W:Toggle() RXPNS.RXPFrame = frame
+    GuideFusionRoutes.tabs, loaded = nil, nil
+end
+
+-- guides whose quests are done have a tick: those of the journal by all its quests, others by those they turn in
+do
+    local C, P, W, Src = GF.Sources.Get("journal"), GF.Progress, GF.MainWindow, GF.Sources
+    local function allDone(is) for _, d in pairs(J.DB) do for _, q in ipairs(type(d) == "table" and d.quests or {}) do if type(q) == "table" and q.id then DONE[q.id] = is or nil end end end end
+    local marked, counted = 0, 0
+    for _, r in ipairs(C.GetGuides()) do local done, total = P.CountOf(r) assert(done == 0, r.name) counted = counted + (total > 0 and 1 or 0) assert(not P.IsCompleted(r), r.name) end
+    assert(counted > 5, counted)
+    if not W.frame:IsShown() then W:Toggle() end RunTimers() W:ShowCategory("all") RunTimers() RunTimers()
+    local function ticks() local n = 0 for _, r in ipairs(W.list.rows) do n = n + (r.tailIcon == "done" and 1 or 0) end return n end
+    assert(ticks() == 0 and #P.Uncounted(Src.GetGuides()) == 0, "not all are counted")
+    local guide for _, r in ipairs(Src.GetGuides()) do local done, total = P.Of(r) if r.sourceId == "restedxp" and total > 3 then guide = r break end end
+    assert(guide) local facts = A.Facts A.Facts = function() local f = facts() f.IsDone = function() return true end return f end
+    assert(P.IsCompleted(guide)) A.Facts = facts
+    W:ShowGuides() local row = W:GuideRow(guide, "guides") assert(row.tailIcon == "done" and row.note:find(GF.L.COMPLETED, 1, true) and row.color)
+    allDone(true)
+    for _, r in ipairs(C.GetGuides()) do marked = marked + (P.IsCompleted(r) and 1 or 0) end assert(marked == counted, marked .. " of " .. counted)
+    print(("  %d of the journal's guides can be completed"):format(marked))
+    allDone(false) W:Toggle()
+end
+
 -- a quest that sends to several areas: each has a step of its own, and nothing is left for one that leads to all
 do
     local Q = GF.QuestData

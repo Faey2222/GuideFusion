@@ -172,6 +172,21 @@ function Tabs.Close(index)
     return true, nil
 end
 
+--- Takes away the tab of a guide that is over, even the last one. The guide beside it goes on.
+---@param id string  of the guide
+function Tabs.Finish(id)
+    local tabs = store()
+    for i, entry in ipairs(tabs.list) do
+        if entry.id == id then
+            if not Tabs.Close(i) then
+                table.remove(tabs.list, i)
+                tabs.active = 0 -- none of the others could be started
+            end
+            return
+        end
+    end
+end
+
 --- What the player clicked on, with sound or complaint.
 ---@param ok boolean
 ---@param err string|nil

@@ -133,7 +133,8 @@ function RestedXP.GetActive()
 end
 
 --- Parsing sets a few "current guide" fields RestedXP uses for its active guide.
---- Keep them intact while only previewing.
+--- Keep them intact while only previewing. It also tells the chat about guides that are missing,
+--- which only matters once the player starts one that needs them.
 ---@param rxp table
 ---@param action fun(): any
 ---@return boolean ok
@@ -141,7 +142,11 @@ end
 local function withoutSideEffects(rxp, action)
     local name, group = rxp.currentGuideName, rxp.currentGuideGroup
     local step, guide = rxp.step, rxp.guide
+    local comms = type(rxp.comms) == "table" and rxp.comms or {}
+    local say = comms.PrettyPrint
+    comms.PrettyPrint = say and function() end
     local ok, result = pcall(action)
+    comms.PrettyPrint = say
     rxp.currentGuideName, rxp.currentGuideGroup = name, group
     rxp.step, rxp.guide = step, guide
     return ok, result

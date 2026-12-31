@@ -621,6 +621,25 @@ function Adapter.CurrentStep(ref, chapter)
     return nil
 end
 
+--- Whether everything of the running guide is done and none comes after it. The guide addon then stays at the last step.
+---@return boolean
+function Adapter.HasEnded()
+    local rxp = Access.GetRXP()
+    local guide = rxp and rxp.currentGuide
+    local steps = guide and not guide.empty and not guide.next and guide.steps
+    local ok, index = pcall(rxp and rxp.GetGuideProgress or error)
+    if not (steps and ok and #steps > 0 and index == #steps and steps[index].completed) then
+        return false
+    end
+    -- What runs alongside may still be open.
+    for _, step in ipairs(rxp.RXPFrame and rxp.RXPFrame.activeSteps or {}) do
+        if step.active and not step.completed and not step.tip then
+            return false
+        end
+    end
+    return true
+end
+
 --- Leaves the running guide, as RestedXP's own menu does.
 function Adapter.Stop()
     local rxp = Access.GetRXP()

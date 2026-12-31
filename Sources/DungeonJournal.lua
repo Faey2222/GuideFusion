@@ -792,6 +792,31 @@ function Catalog.ReadChapter(ref)
     return chapter, nil
 end
 
+--- Counts all quests the journal has for the character, also those no route leads to yet.
+---@param ref GFGuideRef
+---@return number done
+---@return number total
+function Catalog.CountDone(ref)
+    local journal, faction = getJournal(), UnitFactionGroup("player")
+    ---@type table<number, boolean>
+    local seen = {}
+    local done, total = 0, 0
+    for _, name in ipairs(ref.handle.names) do
+        local dungeon = journal and journal.DB and journal.DB[name]
+        for _, quest in ipairs(type(dungeon) == "table" and dungeon.quests or {}) do
+            local id = type(quest) == "table" and quest.id
+            if id and not seen[id] and not quest.repeatable and not quest.hideFromMainList
+                and (quest.faction == faction or quest.faction == "Both" or quest.faction == "Neutral")
+                and (type(journal.QuestCountsForCharacter) ~= "function" or ask("QuestCountsForCharacter", quest))
+                and not ask("IsQuestLost", quest) then
+                seen[id] = true
+                done, total = done + (ask("QuestTurnedIn", id) and 1 or 0), total + 1
+            end
+        end
+    end
+    return done, total
+end
+
 ---@param ref GFGuideRef
 ---@return GFGuideRef|nil
 ---@return string|nil err
@@ -832,6 +857,22 @@ Catalog.GetStepList, Catalog.GetFlights, Catalog.GetTimers, Catalog.GetButtons =
 Catalog.GetStepText = function() return "", false end
 Catalog.Activate = function() return false, L.GUIDE_GONE end
 Sources.Register(Catalog)
+
+--- The route has done its duty and goes. The journal offers it again, with the quests that are open by then.
+---@param route GFRoute
+function Journal.Renew(route)
+    local ref = Adapter.RefOf(route, 1)
+    local isFavorite = Favorites.Has(ref)
+    if isFavorite then
+        Favorites.Toggle(ref)
+    end
+    Routes.Delete(route)
+    for _, offer in ipairs(isFavorite and offers() or {}) do
+        if offer.id == route.origin and not Favorites.Has(offer) then
+            Favorites.Toggle(offer)
+        end
+    end
+end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")

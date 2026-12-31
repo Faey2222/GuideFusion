@@ -6,6 +6,19 @@ local refs = source.GetGuides()
 assert(#refs > 0, "no guides listed")
 print("guides listed: " .. #refs)
 
+-- a guide that includes a missing one: RestedXP tells the chat, but not while GuideFusion only reads
+do
+    local ref, comms, told = refs[1], RXPNS.comms, 0
+    local guide, say = RXPNS:FetchGuide(ref.handle.group, ref.handle.name), comms.PrettyPrint
+    local function count() told = told + 1 end
+    comms.PrettyPrint = count
+    guide.steps[1].include = "Missing\\\\Guide"
+    RXPNS.ProcessGuideTable(guide) assert(told > 0, "RestedXP does not complain any more")
+    told = 0 assert(source.ReadChapter(ref)) assert(told == 0, "reading writes to the chat")
+    assert(comms.PrettyPrint == count, "RestedXP stays silent")
+    guide.steps[1].include, comms.PrettyPrint = nil, say
+end
+
 local dungeonsFound = 0
 for _, ref in ipairs(refs) do
     RXPNS.currentGuideName = "UNTOUCHED"

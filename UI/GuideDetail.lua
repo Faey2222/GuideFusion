@@ -47,7 +47,7 @@ function Detail.New(parent, width, height)
     self.title:SetShadowColor(0, 0, 0, 1)
     self.title:SetShadowOffset(1, -1)
 
-    for i = 1, 4 do
+    for i = 1, 5 do
         local chip = Theme.Chip(frame)
         self.chips[i] = chip
         chip:EnableMouse(true)
@@ -156,6 +156,7 @@ function Detail:PlaceChips(ref, journey, isActive, hasDungeons, top)
         { text = range and L.LEVEL_RANGE:format(range), color = fit or Theme.colors.text },
         { text = gain, color = Theme.colors.text, tip = gain and L.GAIN_HINT:format(gain, math.floor(from)) },
         { text = isActive and L.CURRENT_GUIDE or nil, color = Theme.colors.accent },
+        { text = ns.Progress.IsCompleted(ref) and L.COMPLETED or nil, color = Theme.colors.done },
         { text = hasDungeons and L.WITH_DUNGEONS or nil, color = Theme.kinds.dungeon },
     }
     for i, chip in ipairs(self.chips) do
