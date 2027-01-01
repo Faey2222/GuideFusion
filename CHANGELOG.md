@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.37.7
+
+If you already have 0.37.6, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Fixed
+
+- In steps without a place of their own, such as one with the hearthstone, the arrow showed the text of the next step. The
+  text at the arrow is now always about the current step, as in the step window.
+
 ## 0.37.6
 
 If you already have 0.37.5, `/reload` is enough after the update. Coming from an older version, restart the game.

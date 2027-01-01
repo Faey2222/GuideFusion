@@ -41,6 +41,15 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.7",
+        fixed = {
+            news("Arrow and step window agree",
+                "In some steps, for example with the hearthstone, the arrow already showed the text of the next step. Now it always names the current step, like the step window.",
+                "Pfeil und Schritt-Fenster sagen dasselbe",
+                "In manchen Schritten, zum Beispiel beim Ruhestein, zeigte der Pfeil schon den Text des nächsten Schritts. Jetzt nennt er immer den aktuellen Schritt, genau wie das Schritt-Fenster."),
+        },
+    },
+    {
         version = "0.37.6",
         changed = {
             news("Better ways in Stormwind",

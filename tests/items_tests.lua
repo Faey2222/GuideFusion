@@ -225,3 +225,39 @@ do
     lines[2] = { text = "accept", sign = { kind = "accept" }, isDone = false } SW.Read() now = now + 9 SW.Read() assert(not SW.wait:IsShown(), "the step says so itself")
     GF.Sources.GetActive, GF.Sources.Get, GetTime, UnitLevel, UnitFactionGroup = ref, real, clock, level, side
 end
+
+-- The arrow is about the same step as the step window, in every step of whole guides: one with the hearthstone or without
+-- a place of its own used to show the text of the next one.
+do
+    local T, source, find, clock, load, progress = GF.Trip, GF.Sources.Get("restedxp"), GF.Router.Find, GetTime, RXPNS.LoadGuide, RXPNS.GetGuideProgress
+    local guide, frame, way, now, at = RXPNS.currentGuide, RXPNS.RXPFrame, RXPNS.activeWaypoints, 1e5, 1
+    GF.Router.Find = function(_, _, done) done(nil) return function() end end GetTime = function() return now end
+    RXPNS.LoadGuide = function(_, each) RXPNS.currentGuide = RXPNS.ProcessGuideTable(RXPNS:FetchGuide(each)) RXPCData.guideProgress = {} MESSAGES.RXP_GUIDE_LOADED() end
+    RXPNS.GetGuideProgress = function() return at end
+    if not MESSAGES.RXP_GUIDE_LOADED then
+        for _, f in ipairs(ALL_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, "ADDON_LOADED", "GuideFusion") end end
+    end
+    local seen, later = 0, 0
+    for g, ref in ipairs(source.GetGuides()) do
+        if g > 6 then break end
+        at = 1 source.Activate(ref) RunTimers() RunTimers()
+        for i, step in ipairs(RXPNS.currentGuide and RXPNS.currentGuide.steps or {}) do
+            if not step.completewith and not step.hidewindow then
+                at, now, step.active, step.index, RXPNS.activeWaypoints = i, now + 5, true, i, {}
+                RXPNS.RXPFrame = { activeSteps = { step } }
+                T.Refresh() RunTimers() RunTimers()
+                local purpose, goal, shown = T.Purpose(), T.Goal(), {}
+                for _, line in ipairs(source.GetState(0).steps[1].lines) do shown[#shown + 1] = GF.Theme.WithoutColors(line.text) end
+                if purpose and goal then
+                    local said = GF.Theme.WithoutColors(GF.Arrow.GoalText(purpose))
+                    seen, later = seen + 1, later + (goal.step ~= i and 1 or 0)
+                    assert(purpose.step == i and table.concat(shown, "\n"):gsub("|T.-|t", ""):find(said, 1, true), "step " .. i .. ": the arrow says " .. said .. ", the window " .. table.concat(shown, " / "))
+                end
+                step.active = nil
+            end
+        end
+    end
+    print(("  arrow and step window agree in %d steps, %d of them without a place"):format(seen, later)) assert(seen > 100 and later > 0)
+    GF.Router.Find, GetTime, RXPNS.LoadGuide, RXPNS.GetGuideProgress = find, clock, load, progress
+    RXPNS.currentGuide, RXPNS.RXPFrame, RXPNS.activeWaypoints = guide, frame, way
+end

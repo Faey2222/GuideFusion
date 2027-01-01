@@ -72,6 +72,12 @@ local aim
 local reported
 ---@type GFSource|nil  the source the way comes from
 local leading
+---@type number|nil  the step the way is about, even if it has no place of its own
+local shownStep
+-- The first open task of the step, which is asked for anew after this many seconds.
+local TASK_SECONDS = 1
+---@type GFNode|nil, number
+local purpose, purposeAt = nil, 0
 
 ---@return GFPathPoint|nil
 local function playerPoint()
@@ -133,23 +139,59 @@ local function isLedAside()
     return Trip.corpse ~= nil or Trip.target ~= nil or Trip.company ~= nil or detour ~= nil
 end
 
---- What the player goes there for: waypoints on the way say nothing about it.
+--- What the step window says first about the step: the first task that is still open.
+---@return string|nil
+local function readTask()
+    -- While waiting for the group the way is about an earlier step than the one in the window.
+    local state = leading and not ns.Wait.Step() and leading.GetState(0)
+    ---@type string|nil
+    local first
+    for _, each in ipairs(state and state.steps or {}) do
+        for _, line in ipairs(each.isMain and each.lines or {}) do
+            if not line.isHint and not line.isDone then
+                return line.text
+            end
+            first = first or line.text
+        end
+    end
+    local listed = not first and leading and shownStep and leading.GetStepLines(shownStep)[1]
+    return first or listed and listed.text or nil
+end
+
+--- The step itself as the purpose, for when the way already leads to the place of a later one.
+---@param node GFNode
+---@return GFNode
+local function ownPurpose(node)
+    if not purpose or purpose.step ~= shownStep or purpose.mode ~= node.mode or GetTime() - purposeAt >= TASK_SECONDS then
+        local text = readTask()
+        purposeAt = GetTime()
+        purpose = {
+            map = node.map, x = node.x, y = node.y, wx = node.wx, wy = node.wy, instance = node.instance, mode = node.mode,
+            kind = node.mode == "walk" and "path" or "travel", step = shownStep --[[@as number]], chapter = 1, title = text, text = text,
+        }
+    end
+    return purpose
+end
+
+--- What the player goes there for. It is always about the current step, as the step window is: waypoints on the way say
+--- nothing about it, and a step without a place of its own has none, so the way leads to the place of a later one.
 ---@return GFNode|nil
 function Trip.Purpose()
     if isLedAside() or not (journey and goal) then
         return Trip.Goal()
     end
-    -- A step without a place of its own has no node. The next one is about something else.
     if aim and (aim.title or aim.text and journey.nodes[goal].step ~= aim.step) then
         return aim
     end
     for i = goal, #journey.nodes do
         local node = journey.nodes[i]
-        if node.kind ~= "path" or node.text then
+        if shownStep and node.step ~= shownStep then
+            break
+        elseif node.kind ~= "path" or node.text then
             return node
         end
     end
-    return journey.nodes[goal]
+    return ownPurpose(journey.nodes[goal])
 end
 
 local function stopSearches()
@@ -510,6 +552,7 @@ local function sync()
         restart(isWanted())
         return
     end
+    shownStep, purpose = ns.Wait.Step() or step, nil
     local key = ref.sourceId .. ref.id .. "@" .. ref.revision .. Settings.Get("wayStyle")
     if key ~= loadedKey then
         local source = Sources.Get(ref.sourceId)
