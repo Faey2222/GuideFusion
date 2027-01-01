@@ -250,6 +250,64 @@ function Polestar.GetActive()
     return makeRef(guide, choices()), currentNumber(guide)
 end
 
+-- Resting ------------------------------------------------------------------------------------
+
+-- While another addon leads, Polestar is there for its data and has no guide open. What was open is written back when the
+-- player leaves, so without GuideFusion everything is as it was. Polestar itself remembers the step of a closed guide.
+local MAX_OPEN = 6
+---@type { tabs: string[], guide: string|nil }|nil
+local resting
+
+---@param list any
+---@param more string[]
+---@return string[]
+local function joined(list, more)
+    ---@type string[], table<string, boolean>
+    local all, has = {}, {}
+    for _, ids in ipairs({ type(list) == "table" and list or {}, more }) do
+        for _, id in ipairs(ids) do
+            if not has[id] and #all < MAX_OPEN then
+                has[id] = true
+                all[#all + 1] = id
+            end
+        end
+    end
+    return all
+end
+
+function Polestar.Rest()
+    local saved = ask("", "CharState")
+    if type(saved) ~= "table" or not currentGuide() then
+        return
+    end
+    resting = { tabs = joined(saved.tabs, resting and resting.tabs or {}), guide = saved.guide }
+    for _ = 1, MAX_OPEN do
+        if not currentGuide() then
+            break
+        end
+        ask("Engine", "SetGuide", nil)
+    end
+end
+
+--- Writes back what was open.
+function Polestar.Wake()
+    local saved = ask("", "CharState")
+    if not resting or type(saved) ~= "table" then
+        return
+    end
+    saved.tabs = joined(saved.tabs, resting.tabs)
+    if not saved.guide then
+        saved.guide = resting.guide
+        for i, id in ipairs(saved.tabs) do
+            saved.activeTab = id == resting.guide and i or saved.activeTab
+        end
+    end
+end
+
+local leaving = CreateFrame("Frame")
+leaving:RegisterEvent("PLAYER_LOGOUT")
+leaving:SetScript("OnEvent", Polestar.Wake)
+
 -- The way ------------------------------------------------------------------------------------
 
 ---@param place table  map, x and y from 0 to 100, f "e" for the map as it was in the old world
@@ -775,7 +833,8 @@ local ROUTE_PINS = {
     "nav.upcoming",
 }
 -- Offers that sit on the guide window but are frames of their own, and the bar at the world map's foot.
-local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer" }
+local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer",
+    "PolestarAuctionBuys" }
 -- Its buttons for the step and the one for full bags. The one for rares stays, it has nothing to do with guides.
 local STEP_BUTTONS = {
     "PolestarHearthButton", "PolestarQuestItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarStepButton",
@@ -982,6 +1041,8 @@ local ANSWERS = {
         end
         return nil
     end,
+    -- What its own guide needs from the auction house, which is not the one the player follows.
+    ["qol.auctionBuys"] = function() return false end,
     ["party.chat"] = function() return false end,
     ["party.chatLoot"] = function() return false end,
     ["party.chatHideOthers"] = function() return isGroupCovered() or nil end,

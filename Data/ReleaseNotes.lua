@@ -41,6 +41,23 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.3",
+        fixed = {
+            news("Arrow in flight steps",
+                "If a step tells you to fly somewhere, the arrow now leads to the closest flight master with a flight there. Before, it sent you to the one named in the guide, even if you had to fly there first.",
+                "Pfeil bei Flugschritten",
+                "Sollst du in einem Schritt irgendwohin fliegen, führt dich der Pfeil jetzt zum nächsten Flugmeister, der dich dorthin bringt. Bisher schickte er dich zu dem Flugmeister aus dem Guide, auch wenn du dafür erst dorthin fliegen musstest."),
+            news("Shopping list at the auction house",
+                "Polestar opened a window with things to buy at the auction house, for a guide you did not follow. That window no longer appears.",
+                "Einkaufsliste im Auktionshaus",
+                "Im Auktionshaus öffnete Polestar ein Fenster mit Einkäufen für einen Guide, dem du gar nicht folgst. Dieses Fenster erscheint nicht mehr."),
+            news("No second guide in the background",
+                "If you follow a guide of RestedXP, Polestar had its own guide running unseen. Now that one is closed for as long, and Polestar only provides data. Your place in it is kept.",
+                "Kein zweiter Guide im Hintergrund",
+                "Folgst du einem Guide von RestedXP, lief bei Polestar unbemerkt ein eigener Guide mit. Er ist jetzt so lange geschlossen, und Polestar liefert nur noch Daten. Deine Stelle darin bleibt erhalten."),
+        },
+    },
+    {
         version = "0.37.2",
         new = {
             fresh("accept", "Notice if a quest is missing",

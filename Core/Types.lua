@@ -144,6 +144,7 @@
 ---@field id string
 ---@field title string
 ---@field isForeign boolean|nil  shown in bronze, with the name of its addon
+---@field Rest fun()|nil  closes its guides while another addon leads
 ---@field isFixed boolean|nil    its guides can be followed but not adapted
 ---@field isCatalog boolean|nil  only offers guides: a started one becomes a route of the player
 ---@field group string|nil        under which a catalog lists its guides

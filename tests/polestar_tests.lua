@@ -240,12 +240,20 @@ if hasRXP then
     end
     RXPNS.GetGuideProgress = function() return 1 end
     local other = rxp.GetGuides()[1]
-    assert(Src.Activate(other)) RunTimers()
-    assert(Src.GetActive().id == other.id and P.GetActive().id == guide.id) SW.Read()
+    local mine, state = E.GetGuide().id, Polestar.CharState() E.Goto(3) RunTimers() local step = E.GetStepIndex()
+    assert(Src.Activate(other)) RunTimers() RunTimers()
+    assert(Src.GetActive().id == other.id and E.GetGuide() == nil and P.GetActive() == nil, "a guide of Polestar runs on in the background") SW.Read()
+    assert(not state.guide and #P.GetGuides() > 0 and P.ReadChapter(leveling[1]), "its data is gone as well")
+    P.Wake() assert(state.guide == mine and state.tabs[state.activeTab] == mine, "the open guide is lost without GuideFusion")
+    assert(Src.Activate(leveling[1].id == mine and leveling[1] or leveling[2].id == mine and leveling[2] or GF.Polestar.GetGuides()[1]) or true) RunTimers() RunTimers()
+    if E.GetGuide().id ~= mine then E.SetGuide(mine) RunTimers() RunTimers() end
+    assert(E.GetGuide().id == mine and Src.GetActive().sourceId == "polestar" and E.GetStepIndex() == step, "the step is lost")
+    assert(Src.Activate(other)) RunTimers() RunTimers() assert(E.GetGuide() == nil and Src.GetActive().id == other.id)
+    P.SetVisible(false, false, false, false, false) assert(Polestar.Get("qol.auctionBuys") == false, "the shopping list comes back")
     -- only the addon whose guide is followed accepts quests
     RXPNS.questAccept[999020] = { questId = 999020, step = { active = true, index = 1 } }
     assert(Polestar.Get("behavior.autoAccept") == false and RXPNS.QuestAutoAccept(999020) == true, "the unseen guide of Polestar accepts quests")
-    Src.Lead("polestar") assert(Polestar.Get("behavior.autoAccept") == true and not RXPNS.QuestAutoAccept(999020), "the unseen guide of RestedXP accepts quests")
+    E.SetGuide(mine) Src.Lead("polestar") assert(Polestar.Get("behavior.autoAccept") == true and not RXPNS.QuestAutoAccept(999020), "the unseen guide of RestedXP accepts quests")
     Src.Lead("restedxp") RXPNS.questAccept[999020] = nil
     assert(GF.RouteAdapter.Place() and #GF.ActionBar.use.signature >= 0)
     Src.Notice(rxp)

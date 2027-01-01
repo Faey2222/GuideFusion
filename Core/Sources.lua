@@ -102,10 +102,34 @@ local isSettled = false
 ---@type table<string, GFGuideRef|false>
 local lastOpened = {}
 
+local isRestPending = false
+--- Nobody sees the guide of an addon that does not lead, so it is not to run on: it would only accept quests, warn and
+--- propose for itself. A guide that was opened a moment ago is left alone until it is clear who leads.
+local function restSoon()
+    if isRestPending or not isSettled then
+        return
+    end
+    isRestPending = true
+    C_Timer.After(0, function()
+        isRestPending = false
+        local active = Sources.GetActive()
+        for _, source in ipairs(active and Sources.Available() or {}) do
+            local ref, last = nil, lastOpened[source.id]
+            if source.Rest and active and source.id ~= active.sourceId then
+                ref = source.GetActive()
+            end
+            if ref and last and last.id == ref.id then
+                source.Rest()
+            end
+        end
+    end)
+end
+
 ---@param id string  of the source
 function Sources.Lead(id)
     GuideFusionRoutes = GuideFusionRoutes or {}
     GuideFusionRoutes.lead = id
+    restSoon()
 end
 
 --- The login is over: from now on another guide means that the player wants it.
@@ -128,7 +152,12 @@ function Sources.Notice(source)
             Sources.Lead(source.id)
         end
     end
-    lastOpened[source.id] = ref or isSettled and false or nil
+    if ref or not isSettled then
+        lastOpened[source.id] = ref
+    else
+        lastOpened[source.id] = false -- nothing open: whatever comes next was started by the player
+    end
+    restSoon()
 end
 
 ---@return GFGuideRef|nil

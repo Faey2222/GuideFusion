@@ -229,26 +229,81 @@ function RestedXP.GetFlights()
     return points
 end
 
+--- The flight points a line of the guide may mean.
+---@param element table
+---@return GFFlightPoint[]
+local function destinations(element)
+    ---@type GFFlightPoint[]
+    local found = {}
+    if element.tag ~= "fly" or type(element.location) ~= "string" then
+        return found
+    end
+    local rxp = getRXP()
+    for _, point in ipairs(RestedXP.GetFlights()) do
+        local data = rxp and (rxp.isOwn and ns.FlightPoints or rxp.FPDB[sideOf()])[point.flight]
+        if (data and data.name or point.name):upper():find(element.location, 1, true) then
+            found[#found + 1] = point
+        end
+    end
+    return found
+end
+
 --- Where a line of the guide wants to fly to although the character cannot.
 ---@param element table
 ---@return GFFlightPoint|nil
 function RestedXP.MissingFlight(element)
-    if element.tag ~= "fly" or type(element.location) ~= "string" then
-        return nil
-    end
-    ---@type GFFlightPoint|nil
-    local missing
-    for _, point in ipairs(RestedXP.GetFlights()) do
-        local rxp = getRXP()
-        local data = rxp and (rxp.isOwn and ns.FlightPoints or rxp.FPDB[sideOf()])[point.flight]
-        if (data and data.name or point.name):upper():find(element.location, 1, true) then
-            if not point.isMissing then
-                return nil
-            end
-            missing = missing or point
+    local found = destinations(element)
+    for _, point in ipairs(found) do
+        if not point.isMissing then
+            return nil
         end
     end
-    return missing
+    return found[1]
+end
+
+-- A flight master this close to a place of the step is the one the guide starts from.
+local START_YARDS = 200
+
+--- Where a step flies to, if the flight is all that is left to do and the character has the flight point. The guide names
+--- the flight master it expects the player at, but any other one that is closer takes them there as well.
+---@param step table
+---@return GFFlightPoint|nil
+---@return table|nil element  the line of the guide
+function RestedXP.OpenFlight(step)
+    ---@type table|nil
+    local flight
+    for _, element in ipairs(step.elements or {}) do
+        local isPlace = type(element.x) == "number" and type(element.y) == "number"
+        if not (element.textOnly or element.optional or element.completed or element.skip) then
+            if element.tag == "fly" and not flight then
+                flight = element
+            elseif element.tag and not isPlace then
+                return nil, nil
+            end
+        end
+    end
+    ---@type GFFlightPoint|nil
+    local goal
+    for _, point in ipairs(flight and destinations(flight) or {}) do
+        if point.isKnown then
+            if goal then
+                return nil, nil -- which one is meant shows only on the flight map
+            end
+            goal = point
+        end
+    end
+    if not goal then
+        return nil, nil
+    end
+    for _, point in ipairs(RestedXP.GetFlights()) do
+        for _, element in ipairs(not point.isKnown and step.elements or {}) do
+            local yards = element.wx and element.instance and ns.Journey.Distance(point, element)
+            if yards and yards < START_YARDS then
+                return nil, nil -- the flight master of the guide is still to be found, so it has its reasons
+            end
+        end
+    end
+    return goal, flight
 end
 
 function RestedXP.FlightSeconds(from, to)

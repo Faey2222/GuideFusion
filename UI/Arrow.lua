@@ -88,6 +88,8 @@ function Arrow.Create()
     end
     frame.way = text("heading", Theme.colors.bright, frame)
     frame.goal = text("body", Theme.colors.text, frame.way)
+    frame.goal:SetWordWrap(true)
+    frame.goal:SetMaxLines(2)
 
     frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     frame:SetScript("OnClick", function(_, button)

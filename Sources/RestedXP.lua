@@ -852,6 +852,8 @@ end
 
 -- Closer than this the character is at a place, even if the guide asks for less.
 local REACH_YARDS = 12
+-- Who stands at the flight master the step flies to has arrived.
+local REACH_FLIGHT_YARDS = 60
 
 --- Which places of the current step the character has been at. RestedXP may want somebody to come closer than the arrow
 --- does before it says "You are there", and for some places its own arrow has to point there. Kept over a reload, or the way would lead back to the first one.
@@ -1229,6 +1231,15 @@ function RestedXP.PassPlace()
     local rxp = getRXP()
     local _, index = RestedXP.GetActive()
     local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
+    ---@type table|nil
+    local flight
+    if step then
+        flight = select(2, RestedXP.OpenFlight(step))
+    end
+    if flight then
+        tick(rxp, flight, true) -- it is there already, with a flight of its own or on foot
+        return true
+    end
     local here, isGoal
     if step then
         here, isGoal = livePlace(rxp, step, index)
@@ -1259,6 +1270,13 @@ function RestedXP.GetAim()
     local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
     if not step or ns.Wait.Step() then
         return nil
+    end
+    local flight = RestedXP.OpenFlight(step)
+    if flight then
+        return {
+            wx = flight.wx, wy = flight.wy, instance = flight.instance, mode = "fly", kind = "travel", step = index, chapter = 1,
+            title = ns.L.TAKE_FLIGHT:format(flight.name), text = stepText(step, rxp), reach = REACH_FLIGHT_YARDS,
+        }
     end
     local live = livePlace(rxp, step, index)
     if live then
@@ -1322,6 +1340,8 @@ function RestedXP.ExplainAim()
     local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
     ---@type string[]
     local lines = {}
+    local flight = step and RestedXP.OpenFlight(step)
+    lines[1] = flight and ("flies to %s (%d)"):format(flight.name, flight.flight) or nil
     local passed, target = step and passedPlaces(rxp, index) or {}, step and goalPlace(rxp, step)
     ---@type GFHunt|nil
     local hunt
@@ -1330,7 +1350,7 @@ function RestedXP.ExplainAim()
     end
     local player = ns.Trip.PlayerPoint()
     if hunt and player then
-        lines[1] = ("QuestieDB: %d spots, the closest %.0f yards away%s"):format(#hunt.spots, yardsToSpots(hunt, player),
+        lines[#lines + 1] = ("QuestieDB: %d spots, the closest %.0f yards away%s"):format(#hunt.spots, yardsToSpots(hunt, player),
             huntPlace and huntPlace == livePlace(rxp, step, index) and not placeNumber(step, huntPlace) and ", leads from spot to spot" or "")
     end
     lines[#lines + 1] = ("indoors: %s, QuestieDB: %s, picked by: %s"):format(tostring(IsIndoors and ns.Plain(IsIndoors())),
@@ -1374,7 +1394,7 @@ function RestedXP.IsSameAim(a, b)
     if not (a and b) then
         return a == b
     end
-    return a.step == b.step and a.map == b.map and a.x == b.x and a.y == b.y and a.title == b.title
+    return a.step == b.step and a.map == b.map and a.x == b.x and a.y == b.y and a.title == b.title and a.mode == b.mode
 end
 
 --- First steps after the current one that ask for something.

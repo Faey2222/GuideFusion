@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.37.3
+
+If you already have 0.37.2, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Fixed
+
+- Polestar showed its shopping list at the auction house. It is hidden now while GuideFusion shows the guide.
+- In a step that flies somewhere, the arrow led to the flight master the guide expects you at, even if that took a flight
+  of its own. It now leads to the closest flight master you can fly there from, and the flight map marks the destination
+  of the step. Who is already there gets the step ticked off.
+- The name of a flight destination below the arrow is no longer cut off.
+- While the guide of another addon leads, Polestar no longer has a guide open in the background. It only provides its data.
+  The guides that were open there, and the step in them, are kept for when they are needed again.
+
 ## 0.37.2
 
 If you already have 0.37.1, `/reload` is enough after the update. Coming from an older version, restart the game.

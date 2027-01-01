@@ -882,6 +882,31 @@ do
     table.remove(step.elements, 1) RXPNS.ActiveStepElementPostClick, GuideFusionRoutes.flights = tick, nil
     RXPCData.flightPaths = { [25] = "Crossroads", [77] = "Camp Taurajo" } T.Refresh() RunTimers()
 end
+-- the guide expects the character at another flight master, but there is a flight from here as well
+do
+    local _, at = source.GetActive() local step = RXPNS.currentGuide.steps[at]
+    local points = {} for _, p in ipairs(source.GetFlights()) do points[p.flight] = p end
+    local kept, oldPaths, tick, active = step.elements, RXPCData.flightPaths, RXPNS.ActiveStepElementPostClick, RXPNS.activeWaypoints
+    RXPNS.ActiveStepElementPostClick = function(box) box:GetParent().element.skip = box:GetChecked() end
+    local org = points[23]
+    local start = { tag = "goto", x = 45, y = 63, zone = 1454, arrow = true, wx = org.wx, wy = org.wy, instance = org.instance, step = step }
+    local fly = { tag = "fly", location = "CAMP TAURAJO", text = "Fly to Camp Taurajo", step = step }
+    step.elements, RXPNS.activeWaypoints = { start, { text = "Talk to somebody", textOnly = true }, fly }, { start }
+    RXPCData.flightPaths = { [23] = "Orgrimmar", [25] = "Crossroads", [77] = "Camp Taurajo" }
+    look(crossroads.wx + 20, crossroads.wy, 1) T.Refresh() RunTimers() RunTimers()
+    assert(T.NextRide() and T.NextRide().flight == 77 and T.NextRide().from == "Crossroads", "flies to the start first")
+    assert(T.Goal().wx == points[77].wx and T.Purpose().title:find("Camp Taurajo"))
+    local rides = 0 for _, leg in ipairs(T.legs) do rides = rides + (leg.mode == "fly" and 1 or 0) end assert(rides == 1, "draws the flight twice")
+    assert(source.ExplainAim()[1]:find("Camp Taurajo"))
+    -- something else to do there, a start that is not known yet, or a destination that is not clear: as the guide says
+    local task = { tag = "accept", questId = 1, text = "x", step = step } step.elements[4] = task
+    assert(source.OpenFlight(step) == nil) task.completed = true assert(source.OpenFlight(step)) step.elements[4] = nil
+    RXPCData.flightPaths[23] = nil assert(source.OpenFlight(step) == nil) RXPCData.flightPaths[23] = "Orgrimmar"
+    fly.location = "A" assert(source.OpenFlight(step) == nil) fly.location = "CAMP TAURAJO"
+    look(points[77].wx + 5, points[77].wy, 1) RunTimers() assert(fly.skip == true, "arrived, but the step stays")
+    step.elements, RXPCData.flightPaths, RXPNS.ActiveStepElementPostClick, RXPNS.activeWaypoints = kept, oldPaths, tick, active
+    T.Refresh() RunTimers()
+end
 -- a flight the guide knows nothing of: the line follows its real course
 local FL = GF.Flights
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }

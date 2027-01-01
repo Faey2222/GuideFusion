@@ -261,9 +261,11 @@ local function rebuild(player)
             if to.kind ~= "path" then
                 stops[#stops + 1] = { node = to, isCurrent = false }
             end
-            if to.path then
+            -- The flight the step is about is shown from where the character is, not from where the guide expects them.
+            local isShown = aim ~= nil and aim.mode == "fly" and to.mode == "fly" and i == goal + 1
+            if to.path and not isShown then
                 legs[#legs + 1] = { points = to.path.points, mode = to.mode, isCurrent = false }
-            elseif to.mode ~= "walk" and from.wx and to.wx and from.instance == to.instance then
+            elseif not isShown and to.mode ~= "walk" and from.wx and to.wx and from.instance == to.instance then
                 legs[#legs + 1] = { points = Shape.Bow(from, to), mode = to.mode, isCurrent = false }
             end
         end
