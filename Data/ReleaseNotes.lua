@@ -41,6 +41,21 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.6",
+        changed = {
+            news("Better ways in Stormwind",
+                "Some ways ran straight under the city. Now they follow the streets, so the line on the map and the distance are right. For this, the walking maps were updated.",
+                "Bessere Wege in Sturmwind",
+                "Manche Wege liefen quer unter der Stadt hindurch. Jetzt folgen sie den Straßen, damit stimmen auch die Linie auf der Karte und die Entfernung. Dafür wurden die Laufkarten aktualisiert."),
+        },
+        fixed = {
+            news("Arrow in steps with several places",
+                "The arrow could jump back to a place you had already reached and stay there with \"You are there\". Now it keeps leading you to the next place.",
+                "Pfeil bei Schritten mit mehreren Orten",
+                "Der Pfeil konnte zu einem Ort zurückspringen, an dem du schon warst, und dort mit „Du bist da“ stehen bleiben. Jetzt führt er dich weiter zum nächsten Ort."),
+        },
+    },
+    {
         version = "0.37.5",
         fixed = {
             news("Names of enemies and items",

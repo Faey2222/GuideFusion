@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.37.6
+
+If you already have 0.37.5, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Changed
+
+- The walking maps are those of Shortest Path Forever 1.62.8. Ways in Stormwind stay on the streets and no longer run under
+  the city, and places nobody can get to are gone.
+
+### Fixed
+
+- In steps with several places the arrow could jump back to the first one after it was reached and stay there with "You are
+  there", until the step was changed. It now keeps leading to the next place.
+
 ## 0.37.5
 
 If you already have 0.37.4, `/reload` is enough after the update. Coming from an older version, restart the game.

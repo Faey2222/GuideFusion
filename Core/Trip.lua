@@ -479,20 +479,21 @@ local function readAim(ref)
     return true
 end
 
---- A step may have several places. The way goes on from the one the source points at.
+--- A step may have several places. The way goes on from the one the source points at. That one still counts once its
+--- node has taken the lead instead of the aim, or the next look would lead back to the first place of the step.
 ---@param index number|nil  first node of the step
 ---@return number|nil
 local function nodeAtAim(index)
-    if not (aim and index and journey) then
+    if not (reported and index and journey) then
         return index
     end
     local best, distance = index, math.huge
     for i = index, #journey.nodes do
         local node = journey.nodes[i]
-        if node.step ~= aim.step then
+        if node.step ~= reported.step then
             break
         end
-        local yards = Journey.Distance(aim, node)
+        local yards = Journey.Distance(reported, node)
         if yards and yards < distance then
             best, distance = i, yards
         end

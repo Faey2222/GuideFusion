@@ -929,6 +929,23 @@ do
     before.elements, before.active, step.elements, RXPNS.activeWaypoints = kept, active, own, old
     S.Set("wayStyle", other) reload() assert(S.Get("wayStyle") == way)
 end
+-- the first place of a step was reached: whatever asks for another look, the way does not lead back there
+do
+    local _, at = source.GetActive() local step = RXPNS.currentGuide.steps[at]
+    local way, own, old = S.Get("wayStyle"), step.elements, RXPNS.activeWaypoints
+    local other = way == "roads" and "fast" or "roads"
+    local org for _, p in ipairs(source.GetFlights()) do org = p.flight == 23 and p or org end
+    local function place(east, radius) return { tag = "goto", x = 45 + east / 100, y = 63, zone = 1454, arrow = true, radius = radius, parent = true,
+        wx = org.wx, wy = org.wy - east, instance = org.instance, step = step } end
+    local first, second = place(0, 30), place(900)
+    step.elements, RXPNS.activeWaypoints = { first, second, { tag = "accept", questId = 1, text = "Accept it", step = step } }, { first, second }
+    look(org.wx + 200, org.wy, 1) S.Set("wayStyle", other) T.Refresh() RunTimers() RunTimers()
+    assert(T.Goal().wy == first.wy and T.Goal().step == at, "the first place is next")
+    look(org.wx, org.wy, 1) RunTimers() assert(T.Goal().wy == second.wy, "does not go on")
+    for _ = 1, 3 do T.Refresh() RunTimers() RunTimers() assert(T.Goal().wy == second.wy, "led back to the place that was reached") end
+    A.Update(true) assert(A.frame.way.text ~= GF.L.ARRIVED)
+    step.elements, RXPNS.activeWaypoints = own, old S.Set("wayStyle", way) T.Refresh() RunTimers() RunTimers()
+end
 -- a flight the guide knows nothing of: the line follows its real course
 local FL = GF.Flights
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
