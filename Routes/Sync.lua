@@ -27,7 +27,22 @@ local toldStep, toldProblems, toldNewcomers = nil, nil, 0
 ---@type GFOutline|nil  as last sent
 local toldOutline
 
+-- A reload does not end leading. Whoever took over meanwhile tells so within a few seconds and keeps it.
+local RESUME_SECONDS, GIVE_UP_SECONDS = 8, 90
+---@type number|nil, number|nil  GetTime() of the reload, and when the group was there again
+local resumeFrom, groupSince
+
+--- Whether to go on leading after a reload.
+---@param isLeading boolean
+local function remember(isLeading)
+    resumeFrom, groupSince = nil, nil
+    if GuideFusionRoutes then
+        GuideFusionRoutes.leads = isLeading or nil
+    end
+end
+
 local function clear()
+    remember(false)
     Sync.leader, Sync.isLeader, Sync.place, Sync.tasks, Sync.problems = nil, false, nil, {}, {}
     toldStep, toldProblems, toldOutline = nil, nil, nil
     for _, member in ipairs(Party.members) do
@@ -312,6 +327,7 @@ function Sync.Start()
     end
     clear()
     Sync.isLeader = true
+    remember(true)
     Sync.Tell()
     Party.Changed()
     return true
@@ -473,14 +489,47 @@ Party.OnChange(function()
     end
 end)
 
+--- After a reload the player leads again if they did before, after a new login they do not.
+---@param isReload boolean
+function Sync.Begin(isReload)
+    if isReload and GuideFusionRoutes and GuideFusionRoutes.leads then
+        resumeFrom, groupSince = GetTime(), nil
+    else
+        remember(false)
+    end
+end
+
+--- Goes on leading once group and guide are there.
+function Sync.Resume()
+    local now = GetTime()
+    if not resumeFrom then
+        return
+    elseif now - resumeFrom > GIVE_UP_SECONDS then
+        remember(false)
+        return
+    end
+    groupSince = #Party.members > 0 and (groupSince or now) or nil
+    if groupSince and now - groupSince >= RESUME_SECONDS then
+        Sync.Start() -- tried again if the guide is not there yet
+    end
+end
+
 local clock = 0
 local ticker = CreateFrame("Frame")
+ticker:RegisterEvent("PLAYER_ENTERING_WORLD")
+ticker:SetScript("OnEvent", function(_, _, isLogin, isReload)
+    if isLogin or isReload then -- neither is an ordinary loading screen
+        Sync.Begin(isReload == true)
+    end
+end)
 ticker:SetScript("OnUpdate", function(_, elapsed)
     clock = clock + elapsed
     if clock >= TICK_SECONDS then
         clock = 0
         if Sync.isLeader or Sync.leader then
             Sync.Tell()
+        else
+            Sync.Resume()
         end
     end
 end)

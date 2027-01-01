@@ -768,8 +768,16 @@ RXPNS.activeItemWindow = window(item)
 RXPNS.targeting = { activeTargetWindow = window() }
 RXPNS.targeting.activeTargetWindow.friendlyTargetButtons, RXPNS.targeting.activeTargetWindow.enemyTargetButtons = {}, { foe }
 AB.Create()
-assert(shownRows(AB.buttons) == 2 and AB.buttons[1]:GetAttribute("item") == "item:4854" and AB.buttons[1].icon.file == 134400)
-assert(AB.buttons[2]:GetAttribute("macrotext") == "/targetexact Zalazane" and AB.buttons[2]:GetAttribute("item") == nil and AB.buttons[1].duration == 30)
+local U, G = AB.use, AB.target assert(shownRows(U.buttons) == 1 and shownRows(G.buttons) == 1 and U.buttons[1]:GetAttribute("item") == "item:4854" and U.buttons[1].icon.file == 134400)
+assert(G.buttons[1]:GetAttribute("macrotext") == "/targetexact Zalazane" and G.buttons[1]:GetAttribute("item") == nil and U.buttons[1].duration == 30)
+do -- two bars with a place each: items below the arrow, targets on the step window, and they move on their own
+    assert(U.frame.placeKey ~= G.frame.placeKey and U.frame.points[1][1] == "TOP" and G.frame.points[1][1] == "BOTTOMLEFT")
+    U.frame.isMoving = true GF.Floating.Drop(U.frame) assert(GF.Floating.HasPlace(U.frame) and not GF.Floating.HasPlace(G.frame)) GF.Floating.Reset(U.frame) AB.Read()
+    assert(not GF.Floating.HasPlace(U.frame) and U.frame.points[1][1] == "TOP")
+    local near = AB.IsNear AB.IsNear = function() return true end AB.Read() assert(U.buttons[1].glow:IsShown(), "no light at the goal")
+    AB.IsNear = function() return false end AB.Read() assert(not U.buttons[1].glow:IsShown()) AB.IsNear = near
+    S.Set("useButtons", false) AB.Read() assert(not U.frame:IsShown() and G.frame:IsShown()) S.Set("useButtons", true) AB.Read()
+end
 -- while the player waits for others, the way leads back to their step
 do
     local real, goal = GF.Wait.Step, assert(T.Goal()) local _, at = source.GetActive()
@@ -781,17 +789,17 @@ end
 do
     local real, macro = GF.Names.Local, foe:GetAttribute("macrotext")
     GF.Names.Local = function(name) return name == "Zalazane" and "Salasane" or nil end foe:SetAttribute("macrotext", "/cleartarget\n/targetexact Zalazane\n/tm 8")
-    AB.Read() assert(AB.buttons[2]:GetAttribute("macrotext") == "/cleartarget\n/targetexact Salasane\n/tm 8" and AB.buttons[2].action.name == "Salasane")
+    AB.Read() assert(G.buttons[1]:GetAttribute("macrotext") == "/cleartarget\n/targetexact Salasane\n/tm 8" and G.buttons[1].action.name == "Salasane")
     GF.Names.Local = real foe:SetAttribute("macrotext", macro) AB.Read()
 end
-UnitName = function() return "Zalazane" end AB.frame.scripts.OnEvent(AB.frame, "PLAYER_TARGET_CHANGED") assert(AB.buttons[2].icon.file == "portrait:target")
-SW.TidyUp() assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) AB.Read() assert(shownRows(AB.buttons) == 2)
-S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() == UIParent) S.Set("buttons", true)
+UnitName = function() return "Zalazane" end AB.events.scripts.OnEvent(AB.events, "PLAYER_TARGET_CHANGED") assert(G.buttons[1].icon.file == "portrait:target")
+SW.TidyUp() assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) AB.Read() assert(shownRows(U.buttons) + shownRows(G.buttons) == 2)
+S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) S.Set("useButtons", false) assert(RXPNS.activeItemWindow.frame:GetParent() == UIParent) S.Set("buttons", true) S.Set("useButtons", true)
 -- in combat nothing locked is touched, afterwards it catches up
-MOCK_COMBAT = true item:Hide() AB.Read() assert(shownRows(AB.buttons) == 2)
-S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) S.Set("buttons", true)
-MOCK_COMBAT = false AB.Read() assert(shownRows(AB.buttons) == 1 and AB.buttons[1]:GetAttribute("item") == nil)
-S.Set("buttons", false) AB.Read() assert(not AB.frame:IsShown()) S.Set("buttons", true)
+MOCK_COMBAT = true item:Hide() AB.Read() assert(shownRows(U.buttons) == 1 and shownRows(G.buttons) == 1)
+S.Set("useButtons", false) S.Set("buttons", false) assert(RXPNS.activeItemWindow.frame:GetParent() ~= UIParent) S.Set("buttons", true) S.Set("useButtons", true)
+MOCK_COMBAT = false AB.Read() assert(shownRows(U.buttons) == 0 and not U.frame:IsShown() and shownRows(G.buttons) == 1)
+S.Set("buttons", false) AB.Read() assert(not G.frame:IsShown()) S.Set("buttons", true)
 
 -- far away: to the flight master, with the flight, and on by foot
 local crossroads, taurajo
@@ -1248,7 +1256,141 @@ do -- a step whose places are all of second rank, or that names none, does not s
             RXPNS.activeWaypoints, found = way, true assert(#T.Explain() > 4) break
         end
     end
-    assert(found) STEP = oldStep T.Refresh() RunTimers()
+    assert(found)
+    do -- reaching a place leads on to the next one of the same task, over a reload too, and never beyond the last
+        local function at(n, parent, low) local e = place(40 + n, 60, low, true) e.wx, e.wy, e.instance, e.parent, e.radius = n * 1000, 0, 1, parent, n < 3 and 30 or nil return e end
+        local one, two = { tag = "complete", questId = 1, text = "a: 0/1" }, { tag = "complete", questId = 2, text = "b: 0/1" }
+        local p1, p2, p3, q1 = at(1, one), at(2, one), at(3, one), at(4, two)
+        local step = { elements = { p1, p2, p3, one, q1, two } } local way = RXPNS.activeWaypoints
+        STEP = 1 RXPNS.activeWaypoints = {} GuideFusionRoutes.passed = nil
+        RXPNS.currentGuide = setmetatable({ steps = { step, { elements = {} } } }, { __index = before })
+        local function aim() return source.GetAim().wx / 1000 end
+        assert(aim() == 1 and source.GetAim().reach == 30 and source.PassPlace() and aim() == 2 and source.PassPlace() and aim() == 3)
+        assert(source.GetAim().reach == 12 and not source.PassPlace() and aim() == 3, "the first task is still open")
+        assert(GuideFusionRoutes.passed.places[1] and not GuideFusionRoutes.passed.places[3])
+        one.completed = true assert(aim() == 4 and not source.PassPlace() and aim() == 4) one.completed = nil
+        STEP = 2 source.GetAim() STEP = 1 assert(aim() == 1, "a step begun anew starts at its first place")
+        for _, e in ipairs({ p1, p2, p3, q1 }) do e.parent, e.lowPrio = true, "0" end
+        assert(source.PassPlace() and source.PassPlace() and source.PassPlace() and aim() == 4 and not source.PassPlace())
+        -- a place on the way is left out where the character would have to turn back for it (Xavaric, seen in the game)
+        local oldIndoors = IsIndoors IsIndoors = function() return false end local lib = GF.World.Library() local was = lib.GetPlayerWorldPosition
+        local entrance, camp = at(1, nil), at(2, nil)
+        entrance.wx, entrance.wy, camp.wx, camp.wy = 0, 0, 161, 115
+        step.elements = { entrance, camp, two } two.completed = nil GuideFusionRoutes.passed = nil
+        local function from(x, y) lib.GetPlayerWorldPosition = function() return x, y, 1 end return source.GetAim().wx == 0 and "entrance" or "camp" end
+        assert(from(-800, 0) == "entrance" and from(-100, -100) == "entrance", "needed when coming from there")
+        assert(from(207, -109) == "camp", "leads back to a place behind the character") assert(from(150, 60) == "camp")
+        assert(from(-60, -20) == "entrance", "back on the way") assert(from(207, -109) == "camp")
+        IsIndoors = function() return true end assert(from(207, -109) == "entrance", "caves have bends") IsIndoors = function() return false end
+        camp.wx, camp.wy = 20, 20 assert(from(40, 30) == "entrance", "a short bend") camp.wx, camp.wy = 161, 115
+        local more, last = at(3, nil), at(4, nil) step.elements = { entrance, camp, more, last, two } assert(from(207, -109) == "entrance", "a round to walk")
+        -- ... and with a round of places around somebody who stands at one spot only, the spot itself is the goal
+        do
+            local available, whereIs, orders, objectives, target = GF.QuestData.IsAvailable, GF.QuestData.ObjectiveIn, GF.QuestData.Orders, GF.QuestData.Objectives, GF.Geo.NewTarget
+            local only, kill = true, { tag = "complete", questId = 999001, text = "Xavaric slain: 0/1" }
+            GF.QuestData.IsAvailable = function() return true end GF.QuestData.ObjectiveIn = function() return 1 end
+            GF.QuestData.Objectives = function() return { { kind = "kill", name = "Xavaric", place = { map = 1448, x = 39, y = 22, isOnly = only } } } end
+            GF.Geo.NewTarget = function() return { wx = 165, wy = 110, instance = 1 } end
+            local a, b, c, white, spot = at(1, nil), at(2, nil), at(3, nil), at(4, nil), at(5, nil)
+            for e, xy in pairs({ [a] = { 400, 0 }, [b] = { 500, 100 }, [c] = { 300, -200 }, [white] = { 0, 0 }, [spot] = { 161, 115 } }) do e.wx, e.wy = xy[1], xy[2] end
+            white.parent = { text = "another line" } step.elements = { kill, a, b, c, white, spot, { tag = "accept", questId = 999002, text = "Flute" } }
+            local function aimed(x, y) lib.GetPlayerWorldPosition = function() return x, y, 1 end return source.GetAim() end
+            GuideFusionRoutes.passed = { guide = tostring(before.key or before.name), step = 1, places = { [2] = true, [3] = true, [4] = true } }
+            assert(aimed(314, -35).wx == 161, "leads past the one who is looked for") assert(not source.PassPlace(), "stays there")
+            assert(aimed(161, 110).wx == 161 and not source.PassPlace()) kill.completed = true assert(aimed(161, 110).wx == 161, "goes away while there is something to take") kill.completed = nil
+            assert(aimed(-800, -500).wx == 0, "the entrance helps from there") GuideFusionRoutes.passed = nil
+            assert(aimed(314, -35).wx == 161)
+            GF.QuestData.IsAvailable, GF.QuestData.ObjectiveIn, GF.QuestData.Orders, GF.QuestData.Objectives, GF.Geo.NewTarget = available, whereIs, orders, objectives, target
+        end
+        -- enemies with many spots: to the closest place among them, never away from there (Warpwoods in Felwood, seen in the game)
+        do
+            local Q = GF.QuestData local available, whereIs, objectives, spots = Q.IsAvailable, Q.ObjectiveIn, Q.Objectives, Q.Spots
+            local amber, other = { tag = "complete", questId = 999003, text = "Blood Amber: 0/15" }, { tag = "turnin", text = "Hand in" }
+            Q.IsAvailable = function() return true end Q.ObjectiveIn = function() return 1 end
+            Q.Objectives = function(id) return { { kind = "item", name = "Blood Amber", place = { map = 1448, x = 55, y = 19, isOnly = false } } } end
+            Q.Spots = function() local list = {} for i = 0, 10 do list[#list + 1] = { wx = 1000 + i * 30, wy = 0, instance = 1, zone = 1448, x = 50 + i, y = 20 } end return list end
+            local road, gate, west, east, giver = at(1, nil), at(2, nil), at(3, nil), at(4, nil), at(5, other)
+            for e, xy in pairs({ [road] = { 0, 0 }, [gate] = { 900, 0 }, [west] = { 1000, 10 }, [east] = { 1300, 10 }, [giver] = { 1150, 0 } }) do e.wx, e.wy, e.radius = xy[1], xy[2], nil end
+            step.elements = { road, gate, west, east, amber, giver, other } GuideFusionRoutes.passed = nil
+            local function aimed(x, y) lib.GetPlayerWorldPosition = function() return x, y, 1 end return source.GetAim().wx end
+            assert(aimed(-500, 0) == 0, "the way there") assert(aimed(20, 0) == 900, "leads back to the road, 20 yards behind")
+            assert(aimed(950, 20) == 1000, "leads away from the enemies") assert(aimed(1290, 0) == 1300, "not the closest one")
+            assert(source.PassPlace() and aimed(1290, 0) == 1000, "the round goes on")
+            -- all places among them are reached and the guide goes on elsewhere: from spot to spot, and round again
+            local far = at(6, nil) far.wx, far.wy, far.radius = 600, 200, nil step.elements = { road, gate, west, east, far, amber, giver, other }
+            GuideFusionRoutes.passed = { guide = tostring(before.key or before.name), step = 1, places = { true, true, true, true } }
+            local clock, now = GetTime, GetTime() GetTime = function() return now end
+            assert(aimed(1100, 0) ~= 600 and not source.PassPlace(), "leads away while something is missing")
+            local visited, x = {}, 1010 for i = 1, 11 do local to = aimed(x, 0) assert(to >= 1000 and to <= 1300 and to ~= x) visited[to] = true x = to now = now + 5 end
+            local count = 0 for _ in pairs(visited) do count = count + 1 end assert(count >= 9, count)
+            for i = 1, 20 do local to = aimed(x, 0) assert(to >= 1000 and to <= 1300 and to ~= x, "no more spots") x = to now = now + 5 end
+            assert(source.GetAim().kind == "complete" and source.ExplainAim()[1]:find("spot to spot", 1, true))
+            IsIndoors = function() return true end assert(aimed(1010, 0) >= 1000, "leads away indoors") IsIndoors = function() return false end
+            -- the same as an item to collect, and where nothing was known at first
+            local item, known = { tag = "collect", id = 12345, questId = 999003, text = "Blood Amber: 3/15" }, false
+            local itemSpots = Q.ItemSpots Q.ItemSpots = function() return known and Q.Spots() or {} end
+            step.elements[6] = item assert(aimed(-500, 0) == 600) known = true now = now + 11 assert(aimed(1100, 0) >= 1000, "items to collect")
+            Q.ItemSpots, step.elements[6] = itemSpots, amber
+            assert(aimed(-500, 0) == 600, "from far away the guide leads") GetTime = clock
+            assert(table.concat(source.ExplainAim(), "|"):find("among them", 1, true))
+            GuideFusionRoutes.passed = nil IsIndoors = function() return true end assert(aimed(1290, 0) == 0, "caves keep the order") IsIndoors = function() return false end
+            -- several kinds of enemies: the closest one, whatever the order of the lines
+            local den = { tag = "complete", questId = 999004, text = "Den Watcher slain: 0/8" }
+            Q.Spots = function(o) local list, base = {}, o.name == "den" and 2000 or 2200 for i = 0, 3 do list[#list + 1] = { wx = base + i * 30, wy = 0, instance = 1, zone = 1448, x = base / 100 + i, y = 20 } end return list end
+            Q.Objectives = function(id) return { { kind = "kill", name = id == 999004 and "den" or "path" } } end
+            local first = { tag = "complete", questId = 999005, text = "Pathfinder slain: 0/8" } GuideFusionRoutes.passed = nil
+            step.elements = { { text = "Kill them all" }, first, den } assert(aimed(1960, 0) == 2000, "goes past enemies that count as well")
+            den.completed = true assert(aimed(1960, 0) == 2200) den.completed = nil
+            assert(aimed(900, 0) == 2000, "without any other place the way leads there from everywhere")
+            assert(table.concat(source.ExplainAim(), "|"):find("quest 999004: ", 1, true))
+            -- the step has no place of its own: the arrow must not show the text of the next one
+            local whole, number = RXPNS.currentGuide, nil
+            for i, each in ipairs(before.steps) do
+                local hasNode = false for _, e in ipairs(each.elements) do hasNode = hasNode or e.tag == "goto" or e.tag == "waypoint" or e.tag == "groundgoto" end
+                if (each.completewith or not hasNode) and i > 1 and i < #before.steps - 5 then number = i break end
+            end
+            local steps = {} for i, each in ipairs(before.steps) do steps[i] = each end steps[assert(number, "no step without a place")] = step
+            RXPNS.currentGuide, STEP = setmetatable({ steps = steps }, { __index = before }), number
+            T.Refresh() RunTimers()
+            local purpose = T.Purpose() assert(purpose and GF.Arrow.GoalText(purpose) == "Kill them all", purpose and GF.Arrow.GoalText(purpose) or "nothing")
+            RXPNS.currentGuide, STEP = whole, 1
+            Q.IsAvailable, Q.ObjectiveIn, Q.Objectives, Q.Spots = available, whereIs, objectives, spots
+        end
+        lib.GetPlayerWorldPosition = was IsIndoors = oldIndoors
+        RXPNS.currentGuide, RXPNS.activeWaypoints, GuideFusionRoutes.passed = before, way, nil
+    end
+    do -- objectives the guide only mentions for those who have the quest (Threat of the Winterfall, seen in the game)
+        local Q, oldOn, frame, way = GF.QuestData, RXPNS.IsOnQuest, RXPNS.RXPFrame, RXPNS.activeWaypoints
+        local missing, name, start, hasQuest, isOpen = Q.IsMissing, Q.Name, Q.Start, false, true
+        Q.IsMissing = function() return isOpen and not hasQuest end Q.Name = function() return "Threat" end Q.Start = function() return { name = "Donova", map = 1452, x = 31, y = 45 } end
+        RXPNS.IsOnQuest = function() return hasQuest end
+        local function kill(n) return { tag = "complete", questId = 999010, text = "Foe " .. n .. ": 0/8", textOnly = true, flags = 3, completed = true, skip = true } end
+        local flask = { tag = "collect", id = 12771, questId = 999011, text = "Flask: 0/1" }
+        local step = { active = true, index = 1, elements = { { text = "Kill them", textOnly = true }, kill(1), kill(2), flask } }
+        STEP, RXPNS.currentGuide = 1, setmetatable({ steps = { step } }, { __index = before }) RXPNS.RXPFrame = setmetatable({ activeSteps = { step } }, { __index = frame })
+        local function shown() local t = {} for _, l in ipairs(source.GetState(0).steps[1].lines) do t[#t + 1] = l.text end return table.concat(t, "|") end
+        assert(shown() == "Kill them|Flask: 0/1|" .. GF.L.QUEST_OPTIONAL:format("Threat", "Donova"), shown())
+        isOpen = false assert(shown() == "Kill them|Flask: 0/1", "a quest that is done or not open yet") isOpen = true
+        hasQuest = true for i = 2, 3 do step.elements[i].completed, step.elements[i].skip = nil, nil end assert(shown():find("Foe 1: 0/8", 1, true) and not shown():find("Donova", 1, true))
+        hasQuest = false assert(source.GetState(0).steps[1].lines[2].isInfo, "the strip must not ask for it")
+        step.elements[2] = { tag = "complete", questId = 999010, text = "Foe: 8/8", completed = true, flags = 0 } assert(shown():find("8/8", 1, true), "what is done stays")
+        Q.IsMissing, Q.Name, Q.Start, RXPNS.IsOnQuest, RXPNS.RXPFrame, RXPNS.currentGuide, RXPNS.activeWaypoints = missing, name, start, oldOn, frame, before, way
+    end
+    do -- walking there is enough
+        local lib, was = GF.World.Library(), nil
+        for i, step in ipairs(before.steps) do
+            local list = {}
+            for _, e in ipairs(step.elements) do if e.tag == "goto" and e.arrow and not e.lowPrio and e.wx then list[#list + 1] = e end end
+            if #list > 1 and not step.completewith and list[1].parent == list[2].parent and math.abs(list[1].wx - list[2].wx) > 100 then
+                STEP = i T.Refresh() RunTimers() assert(T.OwnGoal().wx == list[1].wx)
+                was = lib.GetPlayerWorldPosition lib.GetPlayerWorldPosition = function() return list[1].wx + 3, list[1].wy, list[1].instance end
+                T.Look() RunTimers() assert(T.OwnGoal().wx == list[2].wx, "stays at a place that is reached")
+                lib.GetPlayerWorldPosition = was break
+            end
+        end
+        assert(was)
+    end
+    STEP = oldStep T.Refresh() RunTimers()
 end
 
 print("size, compact view, settings, way ahead, follow, arrow, step window, buttons, far places: ok")

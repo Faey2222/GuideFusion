@@ -22,6 +22,7 @@
 ---@field text string|nil      everything the step says
 ---@field title string|nil     only the line that gave the node its kind
 ---@field isOnRoute boolean|nil  an aim that is most likely one of the nodes itself
+---@field reach number|nil       an aim the character has reached within these yards
 ---@field path GFPath|nil       walking path from the previous node
 ---@field isPathless boolean|nil  a path was searched but none exists
 ---@field flight number|nil     where a flight goes: id of the flight point
@@ -83,6 +84,7 @@
 ---@field sign string|nil       kind of the line, a GFNodeKind
 ---@field icon string|nil       Media name, for lines without a sign
 ---@field isHint boolean|nil    advice, nothing to do
+---@field isInfo boolean|nil    an objective the step does not wait for
 ---@field foes string|nil       says no more than the tasks of its step do, apart from these enemies, "" without any
 ---@field isDone boolean
 ---@field Toggle fun(isDone: boolean)|nil  without: only information
@@ -170,4 +172,5 @@
 ---@field GetDetour (fun(): GFFlightPoint|nil, fun()|nil)|nil  on foot to a flight the character lacks
 ---@field GetAim (fun(): GFNode|nil)|nil  where to go for the current step, if the source knows better than its route
 ---@field IsSameAim (fun(a: GFNode|nil, b: GFNode|nil): boolean)|nil
+---@field PassPlace (fun(): boolean)|nil  the aim is reached: goes on to the next place of the step, if there is one
 ---@field ExplainAim (fun(): string[])|nil  the places of the current step, for reports of errors

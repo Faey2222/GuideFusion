@@ -211,7 +211,7 @@ do
 end
 
 -- only the windows that double GuideFusion go away, and nothing is stored for it
-for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer", "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarBagButton", "PolestarRareButton" }) do
+for _, name in ipairs({ "PolestarGuideFrame", "PolestarNavArrow", "PolestarStepButton", "PolestarTargetRow1", "PolestarQuestRoom", "PolestarClassToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer", "PolestarHearthButton", "PolestarQuestItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarBagButton", "PolestarRareButton" }) do
     _G[name] = CreateFrame("Frame", nil, UIParent)
 end
 local pins, lines = {}, CreateFrame("Frame", nil, UIParent)
@@ -220,14 +220,14 @@ Polestar.RouteLines = { GetWorldFrame = function() return lines end }
 SW.TidyUp()
 local function isAway(name) return _G[name]:GetParent() ~= UIParent end
 assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and isAway("PolestarStepButton") and isAway("PolestarTargetRow1"))
-for _, name in ipairs({ "Hearth", "Item", "Target", "Travel", "Bag" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
+for _, name in ipairs({ "Hearth", "QuestItem", "Target", "Travel", "Bag" }) do assert(isAway("Polestar" .. name .. "Button"), name) end assert(not isAway("PolestarRareButton"))
 assert(isAway("PolestarClassToast") and isAway("PolestarMapInfo") and isAway("PolestarFlightTimer") and isAway("PolestarArcadeOffer"))
 assert(not isAway("PolestarQuestRoom") and not Polestar.Hidden() and pins["nav.goals"] == false and lines:GetAlpha() == 0)
 -- its window and its arrow stay away, buttons and numbers come back where there are no own ones
-S.Set("buttons", false) S.Set("worldRoute", false) S.Set("minimapRoute", false) SW.TidyUp()
+S.Set("buttons", false) S.Set("useButtons", false) S.Set("worldRoute", false) S.Set("minimapRoute", false) SW.TidyUp()
 assert(isAway("PolestarGuideFrame") and isAway("PolestarNavArrow") and not isAway("PolestarStepButton"))
 assert(pins["nav.goals"] == true and lines:GetAlpha() == 1)
-S.Set("buttons", true) S.Set("worldRoute", true) S.Set("minimapRoute", true) SW.TidyUp()
+S.Set("buttons", true) S.Set("useButtons", true) S.Set("worldRoute", true) S.Set("minimapRoute", true) SW.TidyUp()
 
 -- who started a guide last leads, no matter in which addon
 Src.Settle()
@@ -242,7 +242,12 @@ if hasRXP then
     local other = rxp.GetGuides()[1]
     assert(Src.Activate(other)) RunTimers()
     assert(Src.GetActive().id == other.id and P.GetActive().id == guide.id) SW.Read()
-    assert(GF.RouteAdapter.Place() and #GF.ActionBar.signature >= 0)
+    -- only the addon whose guide is followed accepts quests
+    RXPNS.questAccept[999020] = { questId = 999020, step = { active = true, index = 1 } }
+    assert(Polestar.Get("behavior.autoAccept") == false and RXPNS.QuestAutoAccept(999020) == true, "the unseen guide of Polestar accepts quests")
+    Src.Lead("polestar") assert(Polestar.Get("behavior.autoAccept") == true and not RXPNS.QuestAutoAccept(999020), "the unseen guide of RestedXP accepts quests")
+    Src.Lead("restedxp") RXPNS.questAccept[999020] = nil
+    assert(GF.RouteAdapter.Place() and #GF.ActionBar.use.signature >= 0)
     Src.Notice(rxp)
     E.SetGuide(leveling[1].id == guide.id and leveling[2].id or leveling[1].id) RunTimers() -- in Polestar's own menu
     assert(Src.GetActive().sourceId == "polestar" and GF.RouteAdapter.Place().guide == GF.RouteAdapter.Print(Src.GetActive()))

@@ -778,7 +778,7 @@ local ROUTE_PINS = {
 local WINDOW_PARTS = { "PolestarClassToast", "PolestarWhileHereToast", "PolestarMapInfo", "PolestarFlightTimer", "PolestarArcadeOffer" }
 -- Its buttons for the step and the one for full bags. The one for rares stays, it has nothing to do with guides.
 local STEP_BUTTONS = {
-    "PolestarHearthButton", "PolestarItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarStepButton",
+    "PolestarHearthButton", "PolestarQuestItemButton", "PolestarTargetButton", "PolestarTravelButton", "PolestarStepButton",
     "PolestarTargetAnchor", "PolestarBagButton",
 }
 local hidesPins = false
@@ -974,6 +974,14 @@ end
 -- the one of GuideFusion.
 ---@type table<string, fun(): boolean|nil>  nil: as the player has set it
 local ANSWERS = {
+    -- It goes on with its own guide unseen, and would accept the quests of that one.
+    ["behavior.autoAccept"] = function()
+        local active = ns.Sources.GetActive()
+        if active and active.sourceId ~= Polestar.id then
+            return false
+        end
+        return nil
+    end,
     ["party.chat"] = function() return false end,
     ["party.chatLoot"] = function() return false end,
     ["party.chatHideOthers"] = function() return isGroupCovered() or nil end,

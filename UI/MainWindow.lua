@@ -727,7 +727,7 @@ function Window:ShowGoal(index, fraction)
     card.medal:Show()
     card.heading:SetText(Theme.SignText(node))
     card.place:SetText(L.STEP:format(Geo.MapName(node.map), node.step))
-    card.text:SetText(Theme.OneLine(node.text or ""))
+    card.text:SetText(Theme.OneLine(ns.Names.Translate(node.text or "")))
     self:FitCard()
 end
 

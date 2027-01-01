@@ -818,7 +818,7 @@ local function shortText(node)
         for line in text:gsub("|T.-|t", ""):gmatch("[^\n]+") do
             line = strtrim(line)
             if line ~= "" then
-                return line
+                return ns.Names.Translate(line)
             end
         end
     end
@@ -833,7 +833,7 @@ function Window:AddGoalRows(rows, station)
         local _, color = Theme.Sign(node)
         rows[#rows + 1] = {
             text = shortText(node),
-            note = Theme.SignText(node) .. (node.text and "\n" .. node.text or ""),
+            note = Theme.SignText(node) .. (node.text and "\n" .. ns.Names.Translate(node.text) or ""),
             icon = Theme.SignName(node), iconColor = color, indent = STEP_INDENT,
             isSelected = index == self.goal,
             onClick = function() self:Visit(index) end,

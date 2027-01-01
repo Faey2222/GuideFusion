@@ -53,7 +53,7 @@ function Arrow.GoalText(node)
         for line in text:gsub("|T.-|t", ""):gmatch("[^\n]+") do
             line = strtrim(line)
             if line ~= "" then
-                return line
+                return ns.Names.Translate(line)
             end
         end
     end

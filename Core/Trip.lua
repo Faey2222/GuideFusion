@@ -70,6 +70,8 @@ local detour
 local aim
 ---@type GFNode|nil  the same as the source said it, even if it turned out to be a node of the journey
 local reported
+---@type GFSource|nil  the source the way comes from
+local leading
 
 ---@return GFPathPoint|nil
 local function playerPoint()
@@ -137,7 +139,8 @@ function Trip.Purpose()
     if isLedAside() or not (journey and goal) then
         return Trip.Goal()
     end
-    if aim and aim.title then
+    -- A step without a place of its own has no node. The next one is about something else.
+    if aim and (aim.title or aim.text and journey.nodes[goal].step ~= aim.step) then
         return aim
     end
     for i = goal, #journey.nodes do
@@ -465,6 +468,7 @@ end
 ---@return boolean hasChanged
 local function readAim(ref)
     local source = Sources.Get(ref.sourceId)
+    leading = source
     local new = source and source.GetAim and source.GetAim() or nil
     if not reported and not new or source and source.IsSameAim and source.IsSameAim(reported, new) then
         return false
@@ -542,6 +546,12 @@ function Trip.Explain()
         ("arrow follows: %s (%s)"):format(leader, describe(node)),
         ("guide addon says: %s"):format(describe(reported)),
     }
+    local player = playerPoint()
+    if player and node and node.map then
+        local x, y = ns.World.Library():GetZoneCoordinatesFromWorld(player.wx, player.wy, node.map)
+        lines[#lines + 1] = ("character: %.1f %.1f, %.0f yards to the goal"):format((x or 0) * 100, (y or 0) * 100,
+            Journey.Distance(player, node) or -1)
+    end
     for i, each in ipairs(journey and step and journey.nodes or {}) do
         if each.step >= step and each.step <= step + 1 and #lines < 12 then
             lines[#lines + 1] = ("%s%s"):format(i == goal and "> " or "", describe(each))
@@ -634,6 +644,12 @@ function Trip.Look()
         end
         lastPlayer = nil
         return
+    end
+    if reported and reported.reach and leading and leading.PassPlace and not isLedAside() and not ns.Plain(UnitOnTaxi("player"))
+        and (Journey.Distance(player, reported) or math.huge) <= reported.reach and leading.PassPlace() then
+        Trip.Refresh()
+    elseif reported and reported.reach and leading and leading.IsSameAim and leading.GetAim and not leading.IsSameAim(reported, leading.GetAim()) then
+        Trip.Refresh() -- from here another place of the step is next
     end
     local yards = Trip.target and not Trip.corpse and Journey.Distance(player, current)
     if yards and yards < ARRIVED_YARDS then

@@ -750,6 +750,38 @@ local function tick(rxp, element, isDone)
     })
 end
 
+-- RestedXP's mark for objectives that only count for somebody who has the quest anyway.
+local ONLY_WITH_QUEST = 2
+
+--- Whether a step only mentions an objective: RestedXP ticks it off by itself, because the character does not have the
+--- quest and the guide does not ask for it. Its count would look like something that is still to be done.
+---@param rxp table
+---@param element table
+---@return boolean
+local function isOnlyMentioned(rxp, element)
+    if element.tag ~= "complete" or type(element.questId) ~= "number" or not (element.completed or element.skip)
+        or type(rxp.IsOnQuest) ~= "function" then
+        return false
+    end
+    local flags = tonumber(element.flags) or 0
+    if not element.textOnly and math.floor(flags / ONLY_WITH_QUEST) % 2 == 0 then
+        return false
+    end
+    local ok, isOnQuest = pcall(rxp.IsOnQuest, element.questId)
+    return ok and not isOnQuest
+end
+
+--- "Optional: Threat of the Winterfall, from Donova Snowden"
+---@param id number
+---@return GFStepLine|nil  nil if the character cannot accept the quest
+local function optionalLine(id)
+    local giver = ns.QuestData.IsMissing(id) and ns.QuestData.Start(id)
+    if not giver then
+        return nil
+    end
+    return { text = ns.L.QUEST_OPTIONAL:format(ns.QuestData.Name(id), giver.name), isHint = true, isDone = false }
+end
+
 ---@param rxp table
 ---@param step table
 ---@return GFStepLine[]
@@ -757,10 +789,18 @@ local function readLines(rxp, step)
     ---@type GFStepLine[]
     local lines = {}
     local canTick = type(rxp.ActiveStepElementPostClick) == "function"
+    ---@type table<number, boolean>, GFStepLine[]
+    local isMentioned, optional = {}, {}
     for _, each in ipairs(textsOf(rxp, step)) do
         local element = each.element
         local isInfo = element.textOnly or element.optional or not canTick
-        lines[#lines + 1] = {
+        local isLeftOut = isOnlyMentioned(rxp, element)
+        if isLeftOut and not isMentioned[element.questId] then
+            isMentioned[element.questId] = true
+            optional[#optional + 1] = optionalLine(element.questId)
+        end
+        lines[#lines + 1] = not isLeftOut and {
+            isInfo = element.textOnly and true or nil,
             text = each.text, sign = lineSign(element), icon = each.icon, isHint = isHint(element),
             quest = element.tag == "complete" and ns.QuestData.Name(element.questId) or nil,
             questId = element.tag == "complete" and type(element.questId) == "number" and element.questId or nil,
@@ -771,7 +811,10 @@ local function readLines(rxp, step)
                     tick(rxp, element, isDone)
                 end
             end or nil,
-        }
+        } or nil
+    end
+    for _, line in ipairs(optional) do
+        lines[#lines + 1] = line
     end
     ---@type string[]
     local tasks = {}
@@ -807,37 +850,405 @@ local function objectivePlace(id, text)
     return objectivePlaces[key] or nil
 end
 
---- The place of a step RestedXP is at. It ticks off those the character has reached and those of tasks that are done,
---- so this is not always the first one. Steps that run alongside have places as well, they do not count.
+-- Closer than this the character is at a place, even if the guide asks for less.
+local REACH_YARDS = 12
+
+--- Which places of the current step the character has been at. RestedXP may want somebody to come closer than the arrow
+--- does before it says "You are there", and for some places its own arrow has to point there. Kept over a reload, or the way would lead back to the first one.
+---@param rxp table
+---@param index number
+---@return table<number, boolean>  by the place among the elements of the step
+local function passedPlaces(rxp, index)
+    local guide = rxp.currentGuide
+    local key = tostring(guide.key or guide.name)
+    local store = GuideFusionRoutes.passed
+    if not store or store.guide ~= key or store.step ~= index then
+        store = { guide = key, step = index, places = {} }
+        GuideFusionRoutes.passed = store
+    end
+    return store.places
+end
+
+---@param step table
+---@param element table
+---@return number|nil
+local function placeNumber(step, element)
+    for i, each in ipairs(step.elements or {}) do
+        if each == element then
+            return i
+        end
+    end
+    return nil
+end
+
+-- A place on the way is left out where it would be a detour: this many times as long as going straight on. It comes back
+-- once it lies on the way again, for example because the character walks around a hill.
+local DETOUR_FROM, DETOUR_UNTIL = 1.5, 1.2
+-- Shorter legs are bends in caves and houses, and more places than this are a round to walk and not a way to somewhere.
+local MIN_LEG_YARDS, MAX_WAY_PLACES = 60, 3
+---@type table<table, boolean>
+local leftOut = setmetatable({}, { __mode = "k" })
+
+--- Whether the second place belongs to what is to be done at the first one.
+---@param here table
+---@param following table
+---@return boolean
+local function isSameTask(here, following)
+    return (following.parent == here.parent or type(here.parent) ~= "table") and (here.lowPrio or not following.lowPrio) and true or false
+end
+
+--- Whether the character would have to turn back for a place that only leads to the following one.
+---@param here table
+---@param following table
+---@return boolean
+local function isDetour(here, following)
+    local player = not (IsIndoors and ns.Plain(IsIndoors())) and ns.Trip.PlayerPoint()
+    local Distance = ns.Journey.Distance
+    local leg = Distance(here, following)
+    local first, straight = player and Distance(player, here), player and Distance(player, following)
+    local isOut = leg and first and straight and leg >= MIN_LEG_YARDS
+        and first + leg > straight * (leftOut[here] and DETOUR_UNTIL or DETOUR_FROM) or false
+    leftOut[here] = isOut or nil
+    return isOut
+end
+
+-- A place of the guide this close to where an enemy or an object stands is the one to go to.
+local SAME_SPOT_YARDS = 60
+
+---@type table<table, GFNode|false>  by element; asked for several times a second
+local spots = setmetatable({}, { __mode = "k" })
+
+--- Where the one is that a line asks for, if there is only one.
+---@param rxp table
+---@param element table
+---@return GFNode|nil
+local function onlySpot(rxp, element)
+    if element.tag ~= "complete" or type(element.questId) ~= "number" then
+        return nil
+    end
+    if spots[element] == nil then
+        local text = gameText(rxp, element)
+        if not (text and text:find("%d+/%d+")) then
+            return nil -- RestedXP still waits for the game
+        end
+        local place = objectivePlace(element.questId, text)
+        spots[element] = place and place.isOnly and ns.Geo.NewTarget(place.map, place.x / 100, place.y / 100) or false
+    end
+    return spots[element] or nil
+end
+
+--- Which place of a step is the goal itself. QuestieDB knows it if what is asked for is only found at one spot; the
+--- other places then are the way there, or a round for somebody who walks about.
 ---@param rxp table
 ---@param step table
 ---@return table|nil
-local function livePlace(rxp, step)
-    ---@type table|nil
-    local second
-    for _, element in ipairs(rxp.activeWaypoints or {}) do
-        local parent = type(element.parent) == "table" and element.parent or nil
-        if element.step == step and element.wx and (element.arrow or element.generated) and not element.hidden
-            and not element.skip and not (parent and (parent.completed or parent.skip))
-            and not (element.text and element.completed) then
-            if not element.lowPrio then
-                return element
+local function goalPlace(rxp, step)
+    if not ns.QuestData.IsAvailable() then
+        return nil
+    end
+    ---@type table|nil, table|nil
+    local last, done
+    for _, element in ipairs(step.elements or {}) do
+        last = isRoutePoint(element) and element.wx and element or last
+    end
+    for _, element in ipairs(step.elements or {}) do
+        local spot = onlySpot(rxp, element)
+        ---@type table|nil, number
+        local best, nearest = nil, SAME_SPOT_YARDS
+        for _, each in ipairs(spot and step.elements or {}) do
+            local yards = isRoutePoint(each) and ns.Journey.Distance(each, spot)
+            if yards and yards <= nearest then
+                best, nearest = each, yards
             end
-            second = second or element
+        end
+        if best and not (element.completed or element.skip) then
+            return best
+        end
+        done = best or done
+    end
+    return done == last and done or nil -- what is left to do there, such as taking what was dropped
+end
+
+---@class GFHunt
+---@field element table        the line that asks for the enemies or things
+---@field spots GFSpot[]       where they are
+---@field near table<table, boolean>  which places of the step lie among them
+
+---@type table<table, GFHunt|false>  by element
+local hunts = setmetatable({}, { __mode = "k" })
+-- QuestieDB and the game may not know everything right after the start. What was not found is looked for again.
+local ASK_AGAIN_SECONDS = 10
+---@type table<table, number>
+local askedAt = setmetatable({}, { __mode = "k" })
+
+--- Guides ask for things of a quest as its objective or as items to collect.
+---@param rxp table
+---@param element table
+---@return GFSpot[]|nil  nil if it cannot be told yet
+local function spotsFor(rxp, element)
+    if element.tag == "collect" then
+        return ns.QuestData.ItemSpots(element.id)
+    end
+    local text = gameText(rxp, element)
+    if not (text and text:find("%d+/%d+")) then
+        return nil -- RestedXP still waits for the game
+    end
+    local index = ns.QuestData.ObjectiveIn(element.questId, text)
+    local objective = index and ns.QuestData.Objectives(element.questId)[index]
+    return objective and ns.QuestData.Spots(objective) or nil
+end
+
+--- What a line asks for, if it is found at several spots that are known.
+---@param rxp table
+---@param element table
+---@return GFHunt|nil
+local function huntOf(rxp, element)
+    local isAsked = element.tag == "complete" and type(element.questId) == "number"
+        or element.tag == "collect" and type(element.id) == "number"
+    if not isAsked or element.completed or element.skip then
+        return nil
+    end
+    if not hunts[element] and GetTime() - (askedAt[element] or -math.huge) >= ASK_AGAIN_SECONDS then
+        askedAt[element] = GetTime()
+        local found = spotsFor(rxp, element) or {}
+        hunts[element] = #found > 1 and { element = element, spots = found, near = setmetatable({}, { __mode = "k" }) } or false
+    end
+    return hunts[element] or nil
+end
+
+---@param hunt GFHunt
+---@param place GFPathPoint|table
+---@return number yards  to the closest spot
+local function yardsToSpots(hunt, place)
+    local nearest = math.huge
+    for _, spot in ipairs(hunt.spots) do
+        nearest = math.min(nearest, ns.Journey.Distance(place, spot) or math.huge)
+    end
+    return nearest
+end
+
+--- Whether a place of the step is there for the hunt: it lies among the spots and belongs to no other task.
+---@param hunt GFHunt
+---@param place table
+---@return boolean
+local function isHuntPlace(hunt, place)
+    local parent = type(place.parent) == "table" and place.parent or nil
+    if parent and parent ~= hunt.element and KIND_TAGS[parent.tag] then
+        return false
+    end
+    if hunt.near[place] == nil then
+        hunt.near[place] = yardsToSpots(hunt, place) <= SAME_SPOT_YARDS
+    end
+    return hunt.near[place]
+end
+
+-- Another place of the hunt has to be this many yards closer before the way changes over to it.
+local CLOSER = 40
+---@type table|nil
+local huntPlace
+
+-- The character has been at a spot if it came this close, and the enemies there are back after some minutes.
+local SEEN_YARDS, SEEN_SECONDS = 20, 180
+-- Farther than any way.
+local SEEN_EFFORT = 1e6
+-- Farther away than this the guide leads to the hunt, as long as it has a place to lead to.
+local HUNT_YARDS = 300
+
+--- The closest spot of a hunt where the character has not just been.
+---@param hunt GFHunt
+---@param player GFPathPoint
+---@param limit number  yards
+---@return GFSpot|nil
+---@return number|nil yards  the longer, the less it is worth going there
+local function nextSpot(hunt, player, limit)
+    local now = GetTime()
+    ---@type GFSpot|nil, number, GFSpot|nil
+    local best, nearest, oldest = nil, limit, nil
+    for _, spot in ipairs(hunt.spots) do
+        local yards = ns.Journey.Distance(player, spot)
+        if yards and yards <= SEEN_YARDS then
+            spot.seen = now
+        elseif yards and yards <= limit then
+            yards = yards - (spot == huntPlace and CLOSER or 0)
+            if not (spot.seen and now - spot.seen < SEEN_SECONDS) then
+                if not best or yards < nearest then
+                    best, nearest = spot, yards
+                end
+            elseif not oldest or spot.seen < oldest.seen then
+                oldest = spot
+            end
         end
     end
-    if second then
-        return second
+    if best then
+        return best, nearest
+    end
+    return oldest, oldest and SEEN_EFFORT + oldest.seen or nil -- only if nothing else is left anywhere
+end
+
+--- The first place on the way to a hunt that the character still needs.
+---@param way table[]
+---@param goal table
+---@param player GFPathPoint
+---@return table|nil
+local function placeBefore(way, goal, player)
+    local straight = ns.Journey.Distance(player, goal)
+    for i, element in ipairs(way) do
+        local leg = ns.Journey.Distance(element, goal)
+        -- The last one may be the way in, such as a gate. It is only left out if it is a real detour.
+        local isBack = i < #way and leg and straight and leg > straight
+        if not element.dynamic and not isBack and not isDetour(element, goal) then
+            return element
+        end
+    end
+    return nil
+end
+
+--- Where to go for enemies or things with several spots: the closest place of the guide that lies among them. If none is
+--- left, from spot to spot. Places elsewhere only count while the character is not there yet, and only if they bring it
+--- closer. They may be on the way, or the guide goes on to another area while there is still something to do here.
+---@param rxp table
+---@param step table
+---@param open table[]  places that are not reached yet, in order
+---@return table|nil
+local function placeOfHunt(rxp, step, open)
+    local player = ns.QuestData.IsAvailable() and ns.Trip.PlayerPoint()
+    if not player then
+        return nil
+    end
+    local isIndoors = IsIndoors and ns.Plain(IsIndoors())
+    local Distance = ns.Journey.Distance
+    ---@type GFSpot|nil, number, boolean
+    local spot, effort, isAmongAny = nil, math.huge, false
+    for _, line in ipairs(step.elements or {}) do
+        local hunt = huntOf(rxp, line)
+        ---@type table|nil, number
+        local best, nearest = nil, math.huge
+        ---@type table[]
+        local way = {}
+        for _, element in ipairs(hunt and open or {}) do
+            if not isHuntPlace(hunt --[[@as GFHunt]], element) then
+                way[#way + 1] = not best and element or nil
+            elseif not (element.generated and element.lowPrio) then
+                local yards = (Distance(player, element) or math.huge) - (element == huntPlace and CLOSER or 0)
+                if not best or yards < nearest then
+                    best, nearest = element, yards
+                end
+            end
+        end
+        local isThere = hunt and yardsToSpots(hunt, player) <= SAME_SPOT_YARDS
+        if hunt and isIndoors and (best or not isThere) then
+            return nil -- in caves the order of the guide is the way
+        end
+        if best then
+            huntPlace = best
+            return not isThere and placeBefore(way, best, player) or best
+        end
+        -- Of several kinds of enemies the closest one is next.
+        local found, yards = nil, nil
+        if hunt then
+            found, yards = nextSpot(hunt, player, #open > 0 and HUNT_YARDS or math.huge)
+        end
+        isAmongAny = isAmongAny or isThere or false
+        if found and yards < effort then
+            spot, effort = found, yards
+        end
+    end
+    if spot then
+        huntPlace = spot
+        return not isAmongAny and placeBefore(open, spot, player) or spot
+    end
+    return nil
+end
+
+--- The place of a step that is next: not reached yet, and for a task that is still open. Steps that run alongside have
+--- places as well, they do not count.
+---@param rxp table
+---@param step table
+---@param index number
+---@return table|nil
+---@return boolean|nil isGoal  nothing of the step lies behind it
+local function livePlace(rxp, step, index)
+    local passed, target = passedPlaces(rxp, index), goalPlace(rxp, step)
+    ---@type table[]
+    local places = {}
+    for _, element in ipairs(rxp.activeWaypoints or {}) do
+        if element.step == step then
+            places[#places + 1] = element
+        end
+    end
+    ---@type table[], table[]
+    local open, second = {}, {}
+    for _, element in ipairs(#places > 0 and places or step.elements or {}) do
+        local parent = type(element.parent) == "table" and element.parent or nil
+        if (element.generated or hasPlace(element) and element.arrow) and element.wx and not element.hidden
+            and not element.skip and not (parent and (parent.completed or parent.skip))
+            and not (element.text and element.completed) and element ~= target
+            and not passed[placeNumber(step, element) or 0] then
+            local list = element.lowPrio and second or open
+            list[#list + 1] = element
+        end
+    end
+    for _, element in ipairs(second) do
+        open[#open + 1] = element
+    end
+    if target then
+        for _, element in ipairs(open) do
+            if placeNumber(step, element) and placeNumber(step, element) < placeNumber(step, target)
+                and not element.dynamic and not isDetour(element, target) then
+                return element
+            end
+        end
+        return target, true
+    end
+    local hunting = placeOfHunt(rxp, step, open)
+    if hunting then
+        return hunting
+    end
+    local at = 1
+    while #open <= MAX_WAY_PLACES and open[at + 1] and not open[at].dynamic and isSameTask(open[at], open[at + 1])
+        and isDetour(open[at], open[at + 1]) do
+        at = at + 1
+    end
+    if open[at] then
+        return open[at]
     end
     -- All were reached: what is to be done is at the last one.
     ---@type table|nil, boolean
     local last, isReached = nil, false
-    for _, element in ipairs(step.elements or {}) do
-        if isRoutePoint(element) then
-            last, isReached = element, isReached or element.skip == true
+    for i, element in ipairs(step.elements or {}) do
+        if isRoutePoint(element) and element.wx then
+            last, isReached = element, isReached or element.skip == true or passed[i] == true
         end
     end
     return isReached and last or nil
+end
+
+--- The character is at the place the way leads to. Goes on to the next one of the same task, if there is one.
+---@return boolean hasNext
+function RestedXP.PassPlace()
+    local rxp = getRXP()
+    local _, index = RestedXP.GetActive()
+    local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
+    local here, isGoal
+    if step then
+        here, isGoal = livePlace(rxp, step, index)
+    end
+    local number = here and not isGoal and not here.dynamic and placeNumber(step, here)
+    if not number then
+        return false
+    end
+    local passed = passedPlaces(rxp, index)
+    if passed[number] then
+        return false
+    end
+    passed[number] = true
+    local following = livePlace(rxp, step, index)
+    local leadsOn = goalPlace(rxp, step) ~= nil or following ~= nil and following == huntPlace
+    if following and following ~= here and (leadsOn or isSameTask(here, following)) then
+        return true
+    end
+    passed[number] = nil
+    return false
 end
 
 --- Where to go for the current step. Without any place in the guide QuestieDB may know one, the next step is not meant.
@@ -849,12 +1260,13 @@ function RestedXP.GetAim()
     if not step or ns.Wait.Step() then
         return nil
     end
-    local live = livePlace(rxp, step)
+    local live = livePlace(rxp, step, index)
     if live then
         local map, x, y = ns.Geo.ToZone(live.zone, live.x / 100, live.y / 100)
         return {
             map = map, x = x, y = y, wx = live.wx, wy = live.wy, instance = live.instance,
-            mode = "walk", kind = "path", step = index, chapter = 1, isOnRoute = true,
+            mode = "walk", kind = live == huntPlace and "complete" or "path", step = index, chapter = 1, isOnRoute = true, text = stepText(step, rxp),
+            reach = math.max(REACH_YARDS, math.abs(tonumber(live.radius) or 0)),
         }
     end
     if not ns.QuestData.IsAvailable() then
@@ -879,6 +1291,30 @@ function RestedXP.GetAim()
     return nil
 end
 
+--- Where the running guide deals with a quest, and what the game knows about it. For the search for errors.
+---@param rxp table
+---@param id number
+---@return string
+local function explainQuest(rxp, id)
+    local log = C_QuestLog or {}
+    local found = {
+        ("quest %d: in log %s, turned in %s, missing %s"):format(id, tostring(log.IsOnQuest and ns.Plain(log.IsOnQuest(id))),
+            tostring(log.IsQuestFlaggedCompleted and ns.Plain(log.IsQuestFlaggedCompleted(id))), tostring(ns.QuestData.IsMissing(id))),
+    }
+    for i, step in ipairs(rxp.currentGuide.steps) do
+        for _, element in ipairs(step.elements or {}) do
+            if element.questId == id and element.tag ~= "complete" then
+                found[#found + 1] = ("%s in step %d%s%s"):format(tostring(element.tag), i, element.completed and " completed" or "",
+                    element.skip and " skip" or "")
+            end
+        end
+    end
+    for _, entry in ipairs(type(rxp.pickUpList) == "table" and rxp.pickUpList[id] or {}) do
+        found[#found + 1] = #found < 8 and "accepted in " .. tostring(entry.name) or nil
+    end
+    return table.concat(found, "; ")
+end
+
 ---@return string[]
 function RestedXP.ExplainAim()
     local rxp = getRXP()
@@ -886,12 +1322,45 @@ function RestedXP.ExplainAim()
     local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
     ---@type string[]
     local lines = {}
+    local passed, target = step and passedPlaces(rxp, index) or {}, step and goalPlace(rxp, step)
+    ---@type GFHunt|nil
+    local hunt
+    for _, element in ipairs(step and ns.QuestData.IsAvailable() and step.elements or {}) do
+        hunt = hunt or huntOf(rxp, element)
+    end
+    local player = ns.Trip.PlayerPoint()
+    if hunt and player then
+        lines[1] = ("QuestieDB: %d spots, the closest %.0f yards away%s"):format(#hunt.spots, yardsToSpots(hunt, player),
+            huntPlace and huntPlace == livePlace(rxp, step, index) and not placeNumber(step, huntPlace) and ", leads from spot to spot" or "")
+    end
+    lines[#lines + 1] = ("indoors: %s, QuestieDB: %s, picked by: %s"):format(tostring(IsIndoors and ns.Plain(IsIndoors())),
+        tostring(ns.QuestData.IsAvailable()), huntPlace and "hunt" or "guide")
     for _, element in ipairs(step and step.elements or {}) do
-        if type(element.x) == "number" and type(element.y) == "number" and #lines < 10 then
+        if (element.tag == "complete" or element.tag == "collect") and #lines < 6 then
+            local found = spotsFor(rxp, element)
+            lines[#lines + 1] = ("%s %s: %s spots%s%s"):format(element.tag, tostring(element.questId or element.id),
+                found and tostring(#found) or "unknown", element.completed and ", completed" or "", element.skip and ", skip" or "")
+        end
+    end
+    ---@type table<number, boolean>
+    local isTold = {}
+    for _, element in ipairs(step and step.elements or {}) do
+        local id = element.questId
+        if type(id) == "number" and not isTold[id] and #lines < 10 then
+            isTold[id] = true
+            lines[#lines + 1] = explainQuest(rxp, id)
+        end
+    end
+    for i, element in ipairs(step and step.elements or {}) do
+        if type(element.x) == "number" and type(element.y) == "number" and #lines < 20 then
             local flags = {}
             for _, key in ipairs({ "arrow", "lowPrio", "skip", "hidden", "completed", "dynamic" }) do
                 flags[#flags + 1] = element[key] and key or nil
             end
+            flags[#flags + 1] = passed[i] and "reached" or nil
+            flags[#flags + 1] = element == target and "goal" or nil
+            flags[#flags + 1] = leftOut[element] and "detour" or nil
+            flags[#flags + 1] = hunt and element.wx and isHuntPlace(hunt, element) and "among them" or nil
             lines[#lines + 1] = ("%s %.1f %.1f: %s"):format(tostring(element.tag), element.x, element.y, table.concat(flags, " "))
         end
     end
@@ -1256,6 +1725,23 @@ function RestedXP.SetVisible(isWindowVisible, isArrowVisible, areButtonsVisible,
         stow(group.frame, isWindowVisible)
     end
 end
+
+--- While the guide of another addon leads, RestedXP goes on with its own one unseen. It would accept the quests of that one.
+local function guardAccepting()
+    local rxp = getRXP()
+    local wants = rxp and rxp.QuestAutoAccept
+    if type(wants) ~= "function" then
+        return
+    end
+    rxp.QuestAutoAccept = function(...)
+        local active = ns.Sources.GetActive()
+        if active and active.sourceId ~= RestedXP.id then
+            return nil
+        end
+        return wants(...)
+    end
+end
+guardAccepting()
 
 -- Shared with Sources/RestedXPRoutes.lua.
 ---@class GFRestedXPAccess

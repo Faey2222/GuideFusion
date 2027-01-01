@@ -51,6 +51,8 @@ ns.Party = Party
 ---@class GFExperience
 ---@field share number   0..1, how much of the level is done
 ---@field rested number  rested experience as a part of the level, can be more than 1
+---@field worth number|nil  what finished quests give, as a part of the level, can be more than 1
+---@field worthXP number|nil  the same as a number
 
 --- The group as a guide for all of it sees it.
 ---@class GFTeam
@@ -214,7 +216,7 @@ end
 ---@type string|nil, string|nil  progress as last sent
 local told, toldCount, toldCounts
 ---@type string|nil, string|nil
-local toldExperience, toldFigures
+local toldExperience, toldFigures, toldWorth
 local experienceAt = 0
 local tries, greetAt = 0, 0
 
@@ -241,7 +243,7 @@ Wire.On("H", function(sender, text)
     end
     member.hasAddon, member.hasData, member.level = true, data == "1", tonumber(level) or member.level
     if wants == "1" then
-        told, toldCount, toldCounts, toldExperience, toldFigures = nil, nil, nil, nil, nil -- a newcomer needs the place again as well
+        told, toldCount, toldCounts, toldExperience, toldFigures, toldWorth = nil, nil, nil, nil, nil, nil -- a newcomer needs the place again as well
         Party.newcomers = Party.newcomers + 1
         C_Timer.After(GREET_SECONDS, function() greet(false) end)
     end
@@ -610,6 +612,8 @@ local function writeCounts()
     return #parts > 0 and table.concat(parts, ";") or "-"
 end
 
+local NO_WORTH = "0;0"
+
 --- The player's experience in thousandths of the level, "-" if there is nothing to tell.
 ---@return string
 local function writeExperience()
@@ -633,6 +637,18 @@ local function writeFigures()
     return ("%d;%d;%d;%d"):format(figures.xp, figures.needed, figures.rested, figures.gained), (";%d"):format(figures.seconds)
 end
 
+--- What the finished quests give: thousandths of the level and the number. A message of its own, as an older GuideFusion
+--- would not understand a longer one about the experience.
+---@return string
+local function writeWorth()
+    local needed = ns.Plain(UnitXPMax("player"))
+    if writeExperience() == "-" then
+        return NO_WORTH
+    end
+    local worth = ns.Session.Worth()
+    return ("%d;%d"):format(math.floor(math.min(9, worth / needed) * 1000), math.min(worth, 999999999))
+end
+
 local function tellExperience()
     if toldExperience and GetTime() - experienceAt < EXPERIENCE_SECONDS then
         return
@@ -640,6 +656,10 @@ local function tellExperience()
     local text = writeExperience()
     if text ~= toldExperience and Wire.Send("X", text) then
         toldExperience, experienceAt = text, GetTime()
+    end
+    local worth = writeWorth()
+    if worth ~= (toldWorth or NO_WORTH) and Wire.Send("W", worth) then
+        toldWorth, experienceAt = worth, GetTime()
     end
     local figures, length = writeFigures()
     if figures ~= toldFigures and Wire.Send("E", figures .. length) then
@@ -682,7 +702,23 @@ Wire.On("X", function(sender, text)
     end
     local share, rested = text:match("^(%d%d?%d?%d?);(%d%d?%d?%d?)$")
     member.tellsExperience = true
-    member.experience = share and { share = math.min(1, tonumber(share) / 1000), rested = tonumber(rested) / 1000 } or nil
+    local before = member.experience
+    member.experience = share and {
+        share = math.min(1, tonumber(share) / 1000), rested = tonumber(rested) / 1000,
+        worth = before and before.worth, worthXP = before and before.worthXP,
+    } or nil
+    Party.Changed()
+end)
+
+Wire.On("W", function(sender, text)
+    local member = Party.MemberOf(sender)
+    local experience = member and member.experience
+    if not experience then
+        return -- always told after the experience
+    end
+    local share, xp = text:match("^(%d%d?%d?%d?);(%d%d?%d?%d?%d?%d?%d?%d?%d?)$")
+    local isWorth = share and tonumber(xp) > 0
+    experience.worth, experience.worthXP = isWorth and tonumber(share) / 1000 or nil, isWorth and tonumber(xp) or nil
     Party.Changed()
 end)
 
@@ -777,7 +813,7 @@ function Party.OnEvent(event, unit)
     if (hasNew or event == "PLAYER_ENTERING_WORLD") and #Party.members > 0 and not isGreetPending then
         isGreetPending = true
         C_Timer.After(GREET_SECONDS, function()
-            isGreetPending, told, toldCount, toldCounts, toldExperience, toldFigures = false, nil, nil, nil, nil, nil
+            isGreetPending, told, toldCount, toldCounts, toldExperience, toldFigures, toldWorth = false, nil, nil, nil, nil, nil, nil
             tries, greetAt = 0, GetTime()
             greet(true)
         end)

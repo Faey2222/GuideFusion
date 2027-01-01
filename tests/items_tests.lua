@@ -176,5 +176,30 @@ do
     local one, boar = N.Local("Haldarr Trickster"), N.Local("Mountain Boar")
     print(("  names found in %.2f s: %s, %s | %s"):format(took / 1000, tostring(one), tostring(boar), N.Translate(text)))
     assert(one and boar and N.Translate(text):find(boar, 1, true) and N.Translate(text):find("|cFF00FF00Nobody Knows This|r", 1, true))
+    local goal = GF.Arrow.GoalText({ kind = "complete", text = text }) assert(goal:find(boar, 1, true) and not goal:find("Mountain Boar", 1, true), "English at the arrow")
     GetLocale = real DB.l10n.SetLocale("enUS")
+    for _, o in ipairs(GF.QuestData.Objectives(4101)) do assert(#GF.QuestData.Spots(o) == 31 and #GF.QuestData.ItemSpots(o.item) == 31, "where the Warpwoods are") end
+end
+
+-- a quest the character could have and does not (Threat of the Winterfall, seen in the game)
+do
+    local level, class, race, side = UnitLevel, UnitClass, UnitRace, UnitFactionGroup
+    UnitLevel = function() return 56 end UnitFactionGroup = function() return "Alliance" end
+    done, log = {}, {} assert(Q.IsMissing(5082), "says nothing")
+    log[5082] = true assert(not Q.IsMissing(5082)) log[5082] = nil done[5082] = true assert(not Q.IsMissing(5082)) done[5082] = nil
+    assert(not Q.IsMissing(5084), "another quest comes first") done[5083] = true assert(Q.IsMissing(5084)) done[5083] = nil
+    UnitLevel = function() return 51 end assert(not Q.IsMissing(5082), "too early") UnitLevel = function() return 56 end
+    local SW, ref, real, clock = GF.StepWindow, GF.Sources.GetActive, GF.Sources.Get, GetTime local now = 1000 GetTime = function() return now end
+    if not SW.frame then SW.Create() end GF.Settings.Set("trackerView", "compact")
+    local lines = { { text = "0/8", questId = 5082, isDone = false } }
+    GF.Sources.GetActive = function() return { sourceId = "test", id = "x", name = "x", revision = 1 }, 1 end
+    GF.Sources.Get = function() return { GetTimers = function() return {} end, GetState = function() return { name = "x", step = 1, total = 2, following = {}, steps = { { index = 1, isMain = true, lines = lines } } } end } end
+    SW.Read() assert(not (SW.wait and SW.wait:IsShown()), "a flash after the login") now = now + 4 SW.Read()
+    assert(SW.wait:IsShown() and SW.wait.about.text:find("Threat of the Winterfall", 1, true) and SW.wait.about.hint:find("Donova Snowden", 1, true))
+    SW.wait.scripts.OnClick(SW.wait, "LeftButton") local target = GF.Trip.target assert(target and target.map == 1452 and math.abs(target.x - 0.3127) < 0.001)
+    SW.wait.scripts.OnClick(SW.wait, "LeftButton") assert(GF.Trip.target == nil and SW.wait:IsShown())
+    log[5082] = true SW.Read() assert(not SW.wait:IsShown(), "stays although the quest was accepted") log[5082] = nil
+    lines[1].isInfo = true SW.Read() now = now + 9 SW.Read() assert(not SW.wait:IsShown(), "asks for a quest the step does not need") lines[1].isInfo = nil
+    lines[2] = { text = "accept", sign = { kind = "accept" }, isDone = false } SW.Read() now = now + 9 SW.Read() assert(not SW.wait:IsShown(), "the step says so itself")
+    GF.Sources.GetActive, GF.Sources.Get, GetTime, UnitLevel, UnitFactionGroup = ref, real, clock, level, side
 end

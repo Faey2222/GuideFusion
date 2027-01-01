@@ -17,7 +17,6 @@ local HEADER, PADDING, GAP, LINE_GAP = 32, 14, 8, 4
 local BUTTON, ICON, DOCK_GAP = 20, 12, 9
 local BADGE, BADGE_EDGE = 32, 2.5
 -- How bright the ring is where the member is rested, compared to what is reached already.
-local RESTED_SHARE = 0.45
 -- With four others and much to say the cards say less, the rest is told by the mouse.
 local MAX_HEIGHT, MOST_LINES = 350, 4
 
@@ -157,9 +156,12 @@ local function addBadge(row)
     row.badge.track = Theme.Texture(row.badge, "BACKGROUND", Theme.Media("disc"), Theme.colors.track)
     row.badge.track:SetAllPoints()
     row.badge.rested = Theme.Sector(row.badge, BADGE, 1)
-    row.badge.reached = Theme.Sector(row.badge, BADGE, 2)
+    row.badge.worth = Theme.Sector(row.badge, BADGE, 2)
+    row.badge.reached = Theme.Sector(row.badge, BADGE, 3)
+    row.badge.worth:SetColor(Theme.colors.worth)
+    row.badge.rested:SetColor(Theme.colors.rested)
     local face = CreateFrame("Frame", nil, row.badge)
-    face:SetFrameLevel(row.badge:GetFrameLevel() + 3)
+    face:SetFrameLevel(row.badge:GetFrameLevel() + 4)
     face:SetAllPoints()
     row.badge.ground = Theme.Texture(face, "BORDER", Theme.Media("disc"), Theme.colors.sunken)
     row.badge.ground:SetPoint("TOPLEFT", BADGE_EDGE, -BADGE_EDGE)
@@ -357,8 +359,13 @@ local function tellFigures(member, experience)
     local rested = figures and figures.rested or experience.rested
     ns.Tip:AddPair(L.XP, figures and ("%s / %s (%s)"):format(grouped(figures.xp), grouped(figures.needed), percent(figures.xp / figures.needed))
         or percent(experience.share))
+    if experience.worth and experience.worthXP then
+        local isEnough = experience.share + experience.worth >= 1
+        ns.Tip:AddPair(L.XP_WORTH, ("+%s (%s)"):format(grouped(experience.worthXP),
+            isEnough and L.XP_WORTH_RISE:format(member.level + 1) or percent(experience.worth)), Theme.colors.worth)
+    end
     ns.Tip:AddPair(L.XP_RESTED, rested <= 0 and "-" or "+" .. (figures and grouped(rested) or percent(rested)),
-        rested > 0 and Theme.colors.accent or nil)
+        rested > 0 and Theme.colors.restedText or nil)
     if not (figures and figures.seconds) then
         return
     end
@@ -633,14 +640,17 @@ local function drawHead(row, line, isWrapped)
     row.badge:SetSize(badge, badge)
     row.badge:SetPoint("TOPLEFT", layout.side, 0)
     row.badge.reached:SetSize(badge)
+    row.badge.worth:SetSize(badge)
     row.badge.rested:SetSize(badge)
     Theme.StyleText(row.badge.count, badge < BADGE and "small" or "body", Theme.colors.bright)
     row.badge.reached:SetColor(color)
-    row.badge.rested:SetColor({ color[1] * RESTED_SHARE, color[2] * RESTED_SHARE, color[3] * RESTED_SHARE, 1 })
     -- Who cannot rise any more has a full ring. An empty one says that nothing is known.
     local reached = experience and experience.share or member.level >= ns.Composer.MAX_LEVEL and 1 or 0
     row.badge.reached:SetShare(reached)
-    row.badge.rested:SetShare(experience and reached + experience.rested or 0)
+    -- What quests give uses up no rest, so the rest begins behind it.
+    local expected = reached + (experience and experience.worth or 0)
+    row.badge.worth:SetShare(experience and experience.worth and expected or 0)
+    row.badge.rested:SetShare(experience and experience.rested > 0 and expected + experience.rested or 0)
     row.badge.count:SetText(member.level > 0 and tostring(member.level) or "?")
     row.text:SetWordWrap(false)
     row.note:SetWordWrap(isWrapped)
@@ -850,7 +860,7 @@ function GroupWindow.Read()
     local parts = { tostring(Sync.isLeader), Sync.leader or "" }
     for _, line in ipairs(lines) do
         local experience = line.experience
-        parts[#parts + 1] = experience and ("%.3f;%.3f"):format(experience.share, experience.rested) or ""
+        parts[#parts + 1] = experience and ("%.3f;%.3f;%.3f"):format(experience.share, experience.rested, experience.worth or 0) or ""
         parts[#parts + 1] = line.card .. line.text .. "|" .. (line.note or "") .. "|" .. (line.member and line.member.level or "") .. "|" .. (line.side or "") .. tostring(line.onClick ~= nil) .. table.concat(line.about or {}, "|")
     end
     local signature = table.concat(parts, "\n")

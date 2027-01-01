@@ -144,6 +144,22 @@ do -- experience: seen by the other one, told now and then only, gone where it s
     assert(math.abs(shown.reached.share - 0.9) < 0.0011 and shown.rested.share == 1)
     W.Receive("Bob Vale", "X1:1:1:200;100") G.Read() assert(not shown.reached.left:IsShown() and shown.reached.right.rotation > -math.pi and math.abs(shown.rested.share - 0.3) < 0.0011)
     W.Receive("Bob Vale", "X1:1:1:999;0") line = bar() assert(tells(line) == "Experience=99.9% Rested=-", tells(line))
+    do -- finished quests: told in a message of their own, drawn before the rest
+        W.Receive("Bob Vale", "X1:1:1:200;100") W.Receive("Bob Vale", "W1:1:1:250;3000") G.Read() line = bar()
+        assert(math.abs(shown.worth.share - 0.45) < 0.0011 and math.abs(shown.rested.share - 0.55) < 0.0011 and math.abs(shown.reached.share - 0.2) < 0.0011)
+        assert(tells(line):find("Quests to turn in=+3,000 (25.0%) Rested=", 1, true), tells(line))
+        W.Receive("Bob Vale", "X1:1:1:800;100") G.Read() line = bar() assert(shown.worth.share == 1 and tells(line):find("enough for level 16", 1, true), tells(line))
+        W.Receive("Bob Vale", "W1:1:1:x") G.Read() assert(shown.worth.share == 0 and not P.members[1].experience.worth)
+        W.Receive("Bob Vale", "W1:1:1:250;3000") W.Receive("Bob Vale", "W1:1:1:0;0") assert(not P.members[1].experience.worth)
+        local log, reward = C_QuestLog, GetQuestLogRewardXP
+        local quests = { { isHeader = true }, { questID = 1 }, { questID = 2 }, { questID = 3 } }
+        C_QuestLog = setmetatable({ GetNumQuestLogEntries = function() return #quests end, GetInfo = function(i) return quests[i] end, IsComplete = function(id) return id ~= 2 end }, { __index = log })
+        GetQuestLogRewardXP = function(id) return id * 100 end assert(GF.Session.Worth() == 400, GF.Session.Worth())
+        local function worth() RunTimers() local text for _, m in ipairs(wire) do text = m.text:match("^W%d+:1:1:(.*)$") or text end wire = {} return text end
+        wire = {} now = now + 7 P.Tell() assert(worth() == ("%d;400"):format(math.floor(400 / needed * 1000))) now = now + 7 P.Tell() assert(not worth())
+        quests = {} now = now + 7 P.Tell() assert(worth() == "0;0", "stays after the quest was turned in")
+        C_QuestLog, GetQuestLogRewardXP = log, reward assert(GF.Session.Worth() == 0) now = now + 7
+    end
     P.members[1].level = 60 assert(not bar()) G.Read() assert(shown.reached.share == 1 and shown.rested.share == 0) P.members[1].level = 15 assert(bar())
     for _, bad in ipairs({ "-", "", "x;y", "12345;1", "5" }) do W.Receive("Bob Vale", "X1:1:1:" .. bad) assert(not bar(), bad) W.Receive("Bob Vale", "X1:1:1:5;5") end
     -- not more often than every few seconds, and nothing at the highest level or if it is not shared
@@ -429,6 +445,19 @@ do
 end
 -- guides that lead to different places: whoever has the longer way can go along with the other one
 do
+    do -- a reload does not end leading, but a login, a stop and somebody else who leads do
+        local Sy, before = GF.Sync, me
+        if Sy.leader or Sy.isLeader then Sy.Stop() end assert(Sy.Start() and GuideFusionRoutes.leads)
+        local function reload(isReload) Sy.Stop() GuideFusionRoutes.leads = true Sy.Begin(isReload) end -- what is saved outlives the state
+        local function later(seconds) now = now + seconds Sy.Resume() end
+        reload(true) later(1) assert(not Sy.isLeader, "does not wait for others") later(5) assert(not Sy.isLeader) later(4) assert(Sy.isLeader and GuideFusionRoutes.leads, "has to be started again")
+        reload(false) later(1) later(20) assert(not Sy.isLeader and not GuideFusionRoutes.leads, "goes on after a login")
+        Sy.Start() Sy.Stop() Sy.Begin(true) later(1) later(20) assert(not Sy.isLeader, "goes on although it was ended")
+        reload(true) later(1) local place = A.Place() W.Receive(other.name .. " " .. other.surname, ("G1:1:1:%s;%d;%d;%s;%d;%d;"):format(place.guide, place.chapter, place.line, place.mark, place.step, place.total))
+        assert(Sy.leader) later(20) assert(not Sy.isLeader and Sy.leader and not GuideFusionRoutes.leads, "takes over from somebody else") Sy.Stop()
+        local members = P.members P.members = {} reload(true) later(1) later(60) assert(not Sy.isLeader) later(40) assert(not GuideFusionRoutes.leads, "leads a later group") P.members = members wire = {}
+        assert(me == before)
+    end
     be(bob) wire = {} if GF.Sync.leader or GF.Sync.isLeader then GF.Sync.Stop() end be(ann) if GF.Sync.leader or GF.Sync.isLeader then GF.Sync.Stop() end talk()
     local spots = { Ann = { wx = 0, wy = 0, instance = 1 }, Bob = { wx = 10, wy = 0, instance = 1 } }
     local goals = { Ann = { wx = 50, wy = 0, instance = 1, mode = "walk", kind = "complete" }, Bob = { wx = 900, wy = 0, instance = 1, mode = "walk", kind = "accept" } }

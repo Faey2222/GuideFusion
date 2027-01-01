@@ -50,6 +50,10 @@ Theme.colors = {
     hover = hex("18D2FF", 0.09),
     selected = hex("18D2FF", 0.2),
     track = hex("2A2E4C"),
+    -- Experience still to come. The first one is the colour of no class, so it can be told from every ring.
+    worth = hex("48B09A"),
+    rested = hex("4A5FA8"),
+    restedText = hex("8FA2E8"),
     sunken = hex("080A18"),
     field = hex("0B0E22", 0.72),
     timer = hex("18D2FF", 0.32),
@@ -272,7 +276,7 @@ function Theme.AddNodeLines(tooltip, node)
     local _, color = Theme.Sign(node)
     tooltip:AddLine(Theme.SignText(node), unpack(color, 1, 3))
     if node.text then
-        tooltip:AddLine(node.text)
+        tooltip:AddLine(ns.Names.Translate(node.text))
     end
 end
 

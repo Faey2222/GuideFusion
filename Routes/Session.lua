@@ -50,6 +50,26 @@ function Session.Count()
     last = { xp = xp, needed = needed }
 end
 
+--- What the finished quests in the log give when they are turned in.
+---@return number
+function Session.Worth()
+    local log, rewardOf = C_QuestLog, GetQuestLogRewardXP
+    if type(rewardOf) ~= "function" or not (log and log.GetNumQuestLogEntries and log.GetInfo and log.IsComplete) then
+        return 0
+    end
+    local sum = 0
+    for i = 1, ns.Plain(log.GetNumQuestLogEntries()) or 0 do
+        local info = log.GetInfo(i)
+        local id = info and not info.isHeader and ns.Plain(info.questID)
+        if id and ns.Plain(log.IsComplete(id)) == true then
+            local ok, xp = pcall(rewardOf, id)
+            xp = ok and ns.Plain(xp) or 0
+            sum = sum + (type(xp) == "number" and xp > 0 and xp or 0)
+        end
+    end
+    return sum
+end
+
 --- The player's own figures.
 ---@return GFFigures|nil
 function Session.Figures()

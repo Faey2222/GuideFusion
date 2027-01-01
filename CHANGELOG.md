@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.37.2
+
+If you already have 0.37.1, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### New
+
+- If the current step needs a quest you have not accepted although you could, a strip above the step says so. A click
+  leads to whoever gives the quest. Needs QuestieDB.
+- The ring around the level in the group window shows in teal what a member gets for finished quests that are not turned
+  in yet, and behind it in blue what is rested. The tooltip has the numbers. The others need this version as well.
+
+### Changed
+
+- Whoever synchronises their guide with the group goes on doing so after a `/reload`.
+- Items to use and people or enemies to target are two bars now, each with its own place, size and switch. Items are bigger,
+  have a cyan border and sit below the arrow until they are dragged away. They light up at the place where they are needed.
+  Targets stay where the buttons were and have a border in the colour of their kind.
+
+### Fixed
+
+- In steps with several places the arrow said "You are there" at a place on the way and only went on after a few more yards.
+  Now it leads on to the next place of the same task as soon as one is reached.
+- If a step has a place on the way to its goal, such as the entrance of a camp, the arrow led back there even if the
+  character had come from another side. Such a place is now left out where it would be a detour.
+- Some steps have a whole round of places around a single enemy. The arrow went through them one by one. If QuestieDB knows
+  the one spot where the enemy stands, the arrow now leads there.
+- For enemies and things with several spots the arrow now leads to the closest place of the guide that lies among them,
+  as QuestieDB knows them. Once all of these are reached, it leads from spot to spot as long as something is missing, and
+  no longer away to a place of the guide where none of them are. Of several kinds the closest one is next.
+- If a step has no place of its own, the arrow showed the text of a later step. Now it says what is to be done.
+- The arrow, the goal card, the stations and the tooltips of the map name people and items in the language of the game, as
+  the step window already did.
+- Objectives of a quest you do not have were shown as open, such as "0/8", even if the guide does not ask for it. Now the
+  step only mentions the quest as optional and says who gives it.
+- With RestedXP and Polestar installed, the one whose guide was not followed went on unseen and accepted quests of its own
+  guide. Now only the addon whose guide you follow accepts quests.
+- The button of Polestar for quest items is hidden, as its other buttons for the step are.
+
 ## 0.37.1
 
 If you already have 0.37.0, `/reload` is enough after the update. Coming from an older version, restart the game.

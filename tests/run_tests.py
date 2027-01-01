@@ -254,6 +254,16 @@ def test_release_notes() -> None:
     assert len(texts["enUS"]) == len(texts["deDE"]) and not set(t for _, t in texts["enUS"]) & set(t for _, t in texts["deDE"])
 
 
+def test_polestar_names(polestar: Path) -> None:
+    """Every frame of Polestar that is put away exists there under this name."""
+    adapter = (Path(__file__).resolve().parent.parent / "Sources" / "Polestar.lua").read_text("utf-8")
+    source = "".join(path.read_text("utf-8", "replace") for path in polestar.rglob("*.lua"))
+    names = set(re.findall(r'"(Polestar[A-Z][A-Za-z]+)"', adapter))
+    assert "PolestarQuestItemButton" in names
+    missing = sorted(name for name in names if f'"{name}' not in source)
+    assert not missing, missing
+
+
 def test_logic() -> None:
     lua = new_runtime()
     load_guidefusion(lua)
@@ -474,6 +484,7 @@ def main() -> None:
             jobs += [pool.submit(test_alone, rxp, "Without RestedXP, Horde 10", HORDE.replace("12", "10")),
                      pool.submit(test_alone, rxp, "Without RestedXP, Alliance 20", ALLIANCE.replace("11", "20"))]
             if (rxp.parent / "Polestar").is_dir():
+                test_polestar_names(rxp.parent / "Polestar")
                 jobs += [pool.submit(test_polestar, rxp, "Polestar and RestedXP, Horde 12", HORDE, "Horde",
                                      ["Horde-01-12_Durotar.lua"]),
                          pool.submit(test_polestar, rxp, "Polestar alone, Alliance 20", ALLIANCE.replace("11", "20"),

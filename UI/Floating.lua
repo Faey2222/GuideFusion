@@ -104,7 +104,7 @@ function Floating.Forward(part, frame)
 end
 
 ---@param frame Frame|table
----@param key "arrow"|"tracker"|"buttons"|"party"|"itemPopup"|"offer"|"toast"  settings, if there are any: <key>Lock, <key>Size
+---@param key "arrow"|"tracker"|"buttons"|"useButtons"|"party"|"itemPopup"|"offer"|"toast"  settings, if there are any: <key>Lock, <key>Size
 ---@param default { [1]: string, [2]: number, [3]: number }
 function Floating.Attach(frame, key, default)
     frame:SetMovable(true)

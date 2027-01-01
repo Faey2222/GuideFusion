@@ -11,6 +11,8 @@ local INDEX_STEP = 300
 local MAX_RESULTS = 60
 -- Spawns closer than this belong to the same place (percent of the zone map).
 local CLUSTER = 6
+-- What more kinds of enemies drop than this is found everywhere, their places say nothing.
+local MAX_SOURCES = 6
 
 -- Dungeons of the levelling years: QuestieDB area -> RestedXP's short name.
 ---@type table<number, string>
@@ -27,12 +29,20 @@ local DUNGEONS = {
 ---@field x number|nil     percent
 ---@field y number|nil     percent
 ---@field isNpc boolean
+---@field isOnly boolean|nil  there is no other place for it
 
 ---@class GFObjectiveInfo
 ---@field kind "kill"|"object"|"item"|"event"
 ---@field name string|nil
 ---@field place GFPlace|nil
 ---@field item number|nil
+---@field sources { [1]: "Npc"|"Object", [2]: number }[]|nil  who or what has to be found
+
+---@class GFSpot: GFPathPoint
+---@field zone number  uiMapID
+---@field x number     percent
+---@field y number     percent
+---@field seen number|nil  when the character was there last
 
 ---@class GFInstance
 ---@field area number
@@ -194,6 +204,34 @@ function QuestData.IsForPlayer(id)
     return false
 end
 
+--- Whether the character could accept a quest right now and has not done so.
+---@param id number
+---@return boolean
+function QuestData.IsMissing(id)
+    local log = C_QuestLog
+    if not (log and log.IsOnQuest and log.IsQuestFlaggedCompleted and QuestData.Exists(id)) then
+        return false
+    end
+    ---@param quest number
+    local function isDone(quest)
+        return ns.Plain(log.IsQuestFlaggedCompleted(quest)) == true
+    end
+    if ns.Plain(log.IsOnQuest(id)) ~= false or isDone(id) or UnitLevel("player") < QuestData.RequiredLevel(id)
+        or not QuestData.IsForPlayer(id) then
+        return false
+    end
+    for _, group in ipairs(QuestData.Prerequisites(id)) do
+        local isFulfilled = false
+        for _, needed in ipairs(group) do
+            isFulfilled = isFulfilled or isDone(needed)
+        end
+        if not isFulfilled then
+            return false
+        end
+    end
+    return true
+end
+
 ---@type table<number, number>|nil
 local mapByArea
 
@@ -227,10 +265,11 @@ QuestData.MapOf = mapOf
 local function placeOf(spawns, name, isNpc)
     ---@type GFPlace
     local best = { name = name or "?", isNpc = isNpc }
-    local bestCount = 0
+    local bestCount, total = 0, 0
     for area, points in pairs(spawns or {}) do
         local map = mapOf(area)
         if map then
+            total = total + #points
             for i = 1, #points, math.max(1, math.floor(#points / 20)) do
                 local x, y = points[i][1], points[i][2]
                 local count = 0
@@ -245,6 +284,7 @@ local function placeOf(spawns, name, isNpc)
             end
         end
     end
+    best.isOnly = bestCount > 0 and total == 1
     return best
 end
 
@@ -292,33 +332,85 @@ function QuestData.Objectives(id)
     local result = {}
     for _, creature in pairs(objectives[1] or {}) do
         local place = entityPlace("Npc", creature[1])
-        result[#result + 1] = { kind = "kill", name = place.name, place = place }
+        result[#result + 1] = { kind = "kill", name = place.name, place = place, sources = { { "Npc", creature[1] } } }
     end
     for _, object in pairs(objectives[2] or {}) do
         local place = entityPlace("Object", object[1])
-        result[#result + 1] = { kind = "object", name = place.name, place = place }
+        result[#result + 1] = { kind = "object", name = place.name, place = place, sources = { { "Object", object[1] } } }
     end
     for _, item in pairs(objectives[3] or {}) do
         local place
-        for _, npc in ipairs(get("Item", item[1], "npcDrops") or {}) do
+        ---@type { [1]: "Npc"|"Object", [2]: number }[]
+        local sources = {}
+        local npcs, things = get("Item", item[1], "npcDrops") or {}, get("Item", item[1], "objectDrops") or {}
+        for _, npc in ipairs(npcs) do
             local found = entityPlace("Npc", npc)
             place = place or found.map and found or nil
+            sources[#sources + 1] = { "Npc", npc }
         end
-        for _, object in ipairs(get("Item", item[1], "objectDrops") or {}) do
+        for _, object in ipairs(things) do
             place = place or entityPlace("Object", object)
+            sources[#sources + 1] = { "Object", object }
         end
-        result[#result + 1] = { kind = "item", name = get("Item", item[1], "name"), place = place, item = item[1] }
+        if place and #npcs + #things > 1 then
+            place.isOnly = false
+        end
+        result[#result + 1] = { kind = "item", name = get("Item", item[1], "name"), place = place, item = item[1], sources = sources }
     end
     for _, kill in pairs(objectives[5] or {}) do
         local npc = type(kill[1]) == "table" and kill[1][1] or kill[1]
+        ---@type { [1]: "Npc"|"Object", [2]: number }[]
+        local sources = {}
+        for _, each in ipairs(type(kill[1]) == "table" and kill[1] or { kill[1] }) do
+            sources[#sources + 1] = type(each) == "number" and { "Npc", each } or nil
+        end
         local place = type(npc) == "number" and entityPlace("Npc", npc) or nil
-        result[#result + 1] = { kind = "kill", name = kill[3] or place and place.name, place = place }
+        result[#result + 1] = { kind = "kill", name = kill[3] or place and place.name, place = place, sources = sources }
     end
     local trigger = get("Quest", id, "triggerEnd")
     if trigger then
         result[#result + 1] = { kind = "event", name = trigger[1], place = placeOf(trigger[2], trigger[1], false) }
     end
     return result
+end
+
+--- Every spot where an item is found. What merchants sell is not looked for there.
+---@param id number
+---@return GFSpot[]
+function QuestData.ItemSpots(id)
+    if #(get("Item", id, "vendors") or {}) > 0 then
+        return {}
+    end
+    ---@type { [1]: "Npc"|"Object", [2]: number }[]
+    local sources = {}
+    for _, npc in ipairs(get("Item", id, "npcDrops") or {}) do
+        sources[#sources + 1] = { "Npc", npc }
+    end
+    for _, object in ipairs(get("Item", id, "objectDrops") or {}) do
+        sources[#sources + 1] = { "Object", object }
+    end
+    return QuestData.Spots({ kind = "item", sources = sources })
+end
+
+--- Every spot where somebody or something is that an objective asks for.
+---@param objective GFObjectiveInfo
+---@return GFSpot[]
+function QuestData.Spots(objective)
+    ---@type GFSpot[]
+    local spots = {}
+    local sources = objective.sources or {}
+    for _, source in ipairs(#sources <= MAX_SOURCES and sources or {}) do
+        for area, points in pairs(get(source[1], source[2], "spawns") or {}) do
+            local map = mapOf(area)
+            for _, point in ipairs(map and points or {}) do
+                local wx, wy, instance = ns.World.Library():GetWorldCoordinatesFromZone(point[1] / 100, point[2] / 100, map)
+                if point[1] >= 0 and wx and wy and instance then
+                    spots[#spots + 1] = { wx = wx, wy = wy, instance = instance, zone = map, x = point[1], y = point[2] }
+                end
+            end
+        end
+    end
+    return spots
 end
 
 --- What to do for one objective, as an order.

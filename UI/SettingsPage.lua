@@ -78,10 +78,14 @@ end
 
 --- Also brings back a floating window that was dragged somewhere else.
 function Page:ResetPage()
-    local floating = { arrow = ns.Arrow.frame, tracker = ns.StepWindow.frame, buttons = ns.ActionBar.frame, party = ns.GroupWindow.frame }
+    ---@type table<string, (Frame|table)[]>
+    local floating = {
+        arrow = { ns.Arrow.frame }, tracker = { ns.StepWindow.frame }, party = { ns.GroupWindow.frame },
+        buttons = ns.ActionBar.use and { ns.ActionBar.use.frame, ns.ActionBar.target.frame },
+    }
     Settings.Reset(self.current)
-    if floating[self.current.key] then
-        ns.Floating.Reset(floating[self.current.key])
+    for _, frame in ipairs(floating[self.current.key] or {}) do
+        ns.Floating.Reset(frame)
     end
 end
 

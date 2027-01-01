@@ -153,7 +153,11 @@ Settings.PAGES = {
         } },
     } },
     { key = "buttons", area = "windows", groups = {
-        { key = "shown", items = {
+        { key = "use", items = {
+            switch("useButtons", true), under("useButtons", number("useButtonsSize", 100, 60, 200, 5, "%")),
+            under("useButtons", switch("useButtonsLock", false)),
+        } },
+        { key = "target", items = {
             switch("buttons", true), under("buttons", number("buttonsSize", 100, 60, 200, 5, "%")),
             under("buttons", switch("buttonsLock", false)),
         } },

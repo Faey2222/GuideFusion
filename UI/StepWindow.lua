@@ -344,14 +344,58 @@ local function rideOf(state)
     return shownRide
 end
 
---- What stands above the step: whom the player goes along with or waits for, or who has the shorter way.
+-- The quest log is read a moment after the login, and a quest just accepted takes a moment as well.
+local MISSING_SECONDS = 3
+---@type number|nil, number
+local missingId, missingSince = nil, 0
+---@type GFStrip|nil
+local missingStrip
+
+--- Notes a quest the current step needs and the character does not have. Kills do not count without it.
+---@param state GFGuideState
+local function readMissing(state)
+    ---@type number|nil
+    local found
+    for _, step in ipairs(state.steps) do
+        for _, line in ipairs(step.isMain and step.lines or {}) do
+            if line.sign and line.sign.kind == "accept" and not line.isDone then
+                missingId, missingStrip = nil, nil
+                return -- the step says so itself
+            elseif not found and line.questId and not line.isDone and not line.isInfo and ns.QuestData.IsMissing(line.questId) then
+                found = line.questId
+            end
+        end
+    end
+    if found ~= missingId then
+        missingId, missingSince, missingStrip = found, GetTime(), nil
+    end
+    local giver = found and GetTime() - missingSince >= MISSING_SECONDS and ns.QuestData.Start(found)
+    if not (found and giver and giver.map) then
+        missingStrip = nil
+        return
+    end
+    local name = ns.QuestData.Name(found) or ""
+    local text, target = L.QUEST_MISSING:format(name), ns.Trip.target
+    local isLeading = target ~= nil and target.text == text
+    missingStrip = {
+        icon = "accept", text = text, action = isLeading and L.QUEST_MISSING_BACK or L.QUEST_MISSING_GO,
+        hint = L.QUEST_MISSING_HINT:format(giver.name, ns.Geo.MapName(giver.map)),
+        onClick = function()
+            ns.Trip.SetTarget(not isLeading and ns.Geo.NewTarget(giver.map, giver.x / 100, giver.y / 100,
+                L.QUEST_MISSING_ACCEPT:format(name, giver.name), text) or nil)
+        end,
+    }
+end
+
+--- What stands above the step: whom the player goes along with or waits for, which quest is missing, or who has the
+--- shorter way.
 ---@return GFStrip|nil
 local function stripOf()
     local text = not ns.Companion.name and ns.Wait.Text()
     if text then
         return { icon = "pause", text = text, action = L.WAIT_SKIP, hint = L.WAIT_HINT, onClick = ns.Wait.Skip }
     end
-    return ns.Companion.Strip()
+    return not ns.Companion.Member() and missingStrip or ns.Companion.Strip()
 end
 
 --- Everything visible as one text, to notice changes.
@@ -410,6 +454,7 @@ function StepWindow.Read(isBrief)
         name = "GuideFusion", step = 0, total = 0, steps = {}, following = {},
         problem = L.NO_ACTIVE, Repair = function() ns.MainWindow:OpenStart() end,
     }
+    readMissing(state)
     ---@type GFTimer[]
     local timers = {}
     for _, each in ipairs(Settings.Get("trackerTimers") and Sources.Available() or {}) do
@@ -1379,7 +1424,7 @@ end
 function StepWindow.TidyUp()
     for _, source in ipairs(Sources.Available()) do
         source.SetVisible(false, false,
-            not Settings.Get("buttons"), not Settings.Get("worldRoute") and not StepWindow.isSmall,
+            not (Settings.Get("useButtons") or Settings.Get("buttons")), not Settings.Get("worldRoute") and not StepWindow.isSmall,
             not Settings.Get("minimapRoute") and not StepWindow.isSmall)
     end
 end
