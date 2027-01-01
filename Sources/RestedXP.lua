@@ -285,10 +285,36 @@ end
 
 ---@param element table
 ---@return boolean
-local function isRoutePoint(element)
-    return WAYPOINT_TAGS[element.tag] and element.arrow and not element.lowPrio
-        and type(element.x) == "number" and type(element.y) == "number"
+local function hasPlace(element)
+    return WAYPOINT_TAGS[element.tag] and type(element.x) == "number" and type(element.y) == "number"
         and type(element.zone) == "number" or false
+end
+
+---@param element table
+---@return boolean
+local function isRoutePoint(element)
+    return hasPlace(element) and element.arrow and not element.lowPrio or false
+end
+
+--- Somebody who walks around has only places of second rank. Like RestedXP, the way leads to the first of them then,
+--- or else it would go on to the next step.
+---@param elements table[]
+---@return table|nil
+local function spareRoutePoint(elements)
+    ---@type table|nil, table|nil
+    local second, mark
+    for _, element in ipairs(elements) do
+        if isRoutePoint(element) then
+            return nil
+        elseif hasPlace(element) then
+            if element.arrow then
+                second = second or element
+            else
+                mark = mark or element
+            end
+        end
+    end
+    return second or mark
 end
 
 ---@param steps table[]
@@ -325,8 +351,9 @@ local function readNodes(steps, rxp)
             local lastNode, title
             ---@type GFNodeKind
             local kind = "path"
+            local spare = spareRoutePoint(elements)
             for _, element in ipairs(elements) do
-                if isRoutePoint(element) then
+                if element == spare or isRoutePoint(element) then
                     local map, x, y = ns.Geo.ToZone(element.zone, element.x / 100, element.y / 100)
                     lastNode = {
                         map = map, x = x, y = y,
@@ -479,6 +506,11 @@ function RestedXP.OnStepChanged(callback)
     local aceEvent = LibStub and LibStub("AceEvent-3.0", true)
     if aceEvent then
         aceEvent:Embed({}):RegisterMessage("RXP_STEP_ACTIVATED", callback)
+    end
+    -- Within a step it goes on to the next place without a message.
+    local rxp = getRXP()
+    if rxp and type(rxp.UpdateArrowData) == "function" then
+        hooksecurefunc(rxp, "UpdateArrowData", function() ns.Trip.Refresh() end)
     end
 end
 
@@ -753,6 +785,127 @@ local function readLines(rxp, step)
         end
     end
     return lines
+end
+
+---@type table<string, GFPlace|false>
+local objectivePlaces = {}
+
+--- Where the objective is that a line is about, as QuestieDB knows it.
+---@param id number
+---@param text string
+---@return GFPlace|nil
+local function objectivePlace(id, text)
+    local index = ns.QuestData.ObjectiveIn(id, text)
+    if not index then
+        return nil
+    end
+    local key = id .. ":" .. index
+    if objectivePlaces[key] == nil then
+        local objective = ns.QuestData.Objectives(id)[index]
+        objectivePlaces[key] = objective and objective.place and objective.place.map and objective.place or false
+    end
+    return objectivePlaces[key] or nil
+end
+
+--- The place of a step RestedXP is at. It ticks off those the character has reached and those of tasks that are done,
+--- so this is not always the first one. Steps that run alongside have places as well, they do not count.
+---@param rxp table
+---@param step table
+---@return table|nil
+local function livePlace(rxp, step)
+    ---@type table|nil
+    local second
+    for _, element in ipairs(rxp.activeWaypoints or {}) do
+        local parent = type(element.parent) == "table" and element.parent or nil
+        if element.step == step and element.wx and (element.arrow or element.generated) and not element.hidden
+            and not element.skip and not (parent and (parent.completed or parent.skip))
+            and not (element.text and element.completed) then
+            if not element.lowPrio then
+                return element
+            end
+            second = second or element
+        end
+    end
+    if second then
+        return second
+    end
+    -- All were reached: what is to be done is at the last one.
+    ---@type table|nil, boolean
+    local last, isReached = nil, false
+    for _, element in ipairs(step.elements or {}) do
+        if isRoutePoint(element) then
+            last, isReached = element, isReached or element.skip == true
+        end
+    end
+    return isReached and last or nil
+end
+
+--- Where to go for the current step. Without any place in the guide QuestieDB may know one, the next step is not meant.
+---@return GFNode|nil
+function RestedXP.GetAim()
+    local rxp = getRXP()
+    local _, index = RestedXP.GetActive()
+    local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
+    if not step or ns.Wait.Step() then
+        return nil
+    end
+    local live = livePlace(rxp, step)
+    if live then
+        local map, x, y = ns.Geo.ToZone(live.zone, live.x / 100, live.y / 100)
+        return {
+            map = map, x = x, y = y, wx = live.wx, wy = live.wy, instance = live.instance,
+            mode = "walk", kind = "path", step = index, chapter = 1, isOnRoute = true,
+        }
+    end
+    if not ns.QuestData.IsAvailable() then
+        return nil
+    end
+    for _, element in ipairs(step.elements or {}) do
+        if hasPlace(element) or TRAVEL_TAGS[element.tag] then
+            return nil
+        end
+    end
+    for _, element in ipairs(step.elements or {}) do
+        if element.tag == "complete" and type(element.questId) == "number" and not (element.completed or element.skip) then
+            local text = gameText(rxp, element)
+            local place = text and objectivePlace(element.questId, text)
+            if place then
+                local node = ns.Geo.NewTarget(place.map, place.x / 100, place.y / 100, text --[[@as string]], text)
+                node.kind, node.step, node.chapter = "complete", index, 1
+                return node
+            end
+        end
+    end
+    return nil
+end
+
+---@return string[]
+function RestedXP.ExplainAim()
+    local rxp = getRXP()
+    local _, index = RestedXP.GetActive()
+    local step = rxp and index and rxp.currentGuide.steps and rxp.currentGuide.steps[index]
+    ---@type string[]
+    local lines = {}
+    for _, element in ipairs(step and step.elements or {}) do
+        if type(element.x) == "number" and type(element.y) == "number" and #lines < 10 then
+            local flags = {}
+            for _, key in ipairs({ "arrow", "lowPrio", "skip", "hidden", "completed", "dynamic" }) do
+                flags[#flags + 1] = element[key] and key or nil
+            end
+            lines[#lines + 1] = ("%s %.1f %.1f: %s"):format(tostring(element.tag), element.x, element.y, table.concat(flags, " "))
+        end
+    end
+    return lines
+end
+
+---@param a GFNode|nil
+---@param b GFNode|nil
+---@return boolean
+function RestedXP.IsSameAim(a, b)
+    if not (a and b) then
+        return a == b
+    end
+    return a.step == b.step and a.map == b.map and a.x == b.x and a.y == b.y and a.title == b.title
 end
 
 --- First steps after the current one that ask for something.

@@ -41,6 +41,21 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.1",
+        new = {
+            fresh("route", "Help with a wrong arrow",
+                "If the arrow leads to the wrong place, type /gf arrow. The chat then shows where it leads and why. A picture of that helps to find the error.",
+                "Hilfe bei falschem Pfeil",
+                "Führt der Pfeil zum falschen Ort, gib /gf arrow ein. Der Chat zeigt dann, wohin er führt und warum. Ein Bild davon hilft, den Fehler zu finden."),
+        },
+        fixed = {
+            news("Arrow to the current step",
+                "In steps with several places the arrow stayed at the first one, and sometimes it already led to the next step. Now it leads to the place that is next in the current step. If the guide does not give one, GuideFusion uses the place from QuestieDB.",
+                "Pfeil zum aktuellen Schritt",
+                "Bei Schritten mit mehreren Orten blieb der Pfeil beim ersten stehen, und manchmal führte er schon zum nächsten Schritt. Jetzt führt er zum Ort, der im aktuellen Schritt als Nächstes dran ist. Nennt der Guide keinen, nimmt GuideFusion den aus QuestieDB."),
+        },
+    },
+    {
         version = "0.37.0",
         new = {
             fresh("bag", "Reminder at merchants",

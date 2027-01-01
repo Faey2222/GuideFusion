@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: 0.37.0, an early version. Expect rough edges and please report what goes wrong.**
+**Status: 0.37.1, an early version. Expect rough edges and please report what goes wrong.**
 
 ## Install
 

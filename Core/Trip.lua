@@ -68,6 +68,8 @@ local searchedFrom, lastPlayer
 local detour
 ---@type GFNode|nil  what the source itself points at for the current step
 local aim
+---@type GFNode|nil  the same as the source said it, even if it turned out to be a node of the journey
+local reported
 
 ---@return GFPathPoint|nil
 local function playerPoint()
@@ -464,10 +466,10 @@ end
 local function readAim(ref)
     local source = Sources.Get(ref.sourceId)
     local new = source and source.GetAim and source.GetAim() or nil
-    if not aim and not new or source and source.IsSameAim and source.IsSameAim(aim, new) then
+    if not reported and not new or source and source.IsSameAim and source.IsSameAim(reported, new) then
         return false
     end
-    aim = new
+    aim, reported = new, new
     return true
 end
 
@@ -497,7 +499,7 @@ local function sync()
     isSyncPending = false
     local ref, step = Sources.GetActive()
     if not isWanted() or not ref or not step then
-        journey, loadedKey, goal, detour, aim = nil, nil, nil, nil, nil
+        journey, loadedKey, goal, detour, aim, reported = nil, nil, nil, nil, nil, nil
         restart(isWanted())
         return
     end
@@ -506,15 +508,49 @@ local function sync()
         local source = Sources.Get(ref.sourceId)
         local chapter = source and source.ReadChapter(ref)
         journey = chapter and Journey.Build({ chapter }, ns.Geo.MapName) or nil
-        loadedKey, goal = key, nil
+        loadedKey, goal, reported = key, nil, nil
     end
     local hasNewAim = readAim(ref)
     local following = nodeAtAim(journey and Journey.NodeForStep(journey, 1, ns.Wait.Step() or step))
+    local node = journey and following and journey.nodes[following]
+    if aim and aim.isOnRoute and node and node.step == aim.step and (Journey.Distance(aim, node) or math.huge) < 1 then
+        aim = nil -- the node knows more about itself
+    end
     local ahead = Settings.Get("legsAhead")
     if readDetour() or hasNewAim or following ~= goal or not journey or ahead ~= knownAhead then
         goal, knownAhead = following, ahead
         restart(true)
     end
+end
+
+--- Why the arrow points where it does, for reports of errors.
+---@return string[]
+function Trip.Explain()
+    ---@param node GFNode|nil
+    local function describe(node)
+        return node and ("%s, map %s, %.1f %.1f, step %s"):format(tostring(node.kind), tostring(node.map),
+            (node.x or 0) * 100, (node.y or 0) * 100, tostring(node.step)) or "-"
+    end
+    local ref, step = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    local node = Trip.Goal()
+    local leader = node and (node == Trip.corpse and "corpse" or node == Trip.target and "picked place"
+        or node == Trip.company and "group member" or node == detour and "detour" or node == aim and "guide addon" or "route") or "nothing"
+    ---@type string[]
+    local lines = {
+        ("%s: %s, step %s, waiting at %s"):format(ns.VERSION, ref and ref.sourceId or "-", tostring(step), tostring(ns.Wait.Step())),
+        ("arrow follows: %s (%s)"):format(leader, describe(node)),
+        ("guide addon says: %s"):format(describe(reported)),
+    }
+    for i, each in ipairs(journey and step and journey.nodes or {}) do
+        if each.step >= step and each.step <= step + 1 and #lines < 12 then
+            lines[#lines + 1] = ("%s%s"):format(i == goal and "> " or "", describe(each))
+        end
+    end
+    for _, line in ipairs(source and source.ExplainAim and source.ExplainAim() or {}) do
+        lines[#lines + 1] = line
+    end
+    return lines
 end
 
 --- Something changed in the guide addon. Several changes at once cause one update.

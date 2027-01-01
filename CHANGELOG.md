@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.37.1
+
+If you already have 0.37.0, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### New
+
+- `/gf arrow` writes into the chat where the arrow leads and why. Please add that to a report if the arrow is wrong.
+
+### Fixed
+
+- In steps of RestedXP with several places the arrow stayed at the first one. Now it goes on to the next place once one is
+  reached or its task is done. Places of side tasks no longer count.
+- If the guide gives only secondary places for a step, such as for an enemy that walks around, the arrow led to the next
+  step. Now it leads to the first of these places. If the guide gives none at all, the place from QuestieDB is used.
+
 ## 0.37.0
 
 This version has new files: restart the game after the update, `/reload` is not enough.

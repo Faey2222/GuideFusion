@@ -1153,7 +1153,7 @@ do -- what the versions brought: every one can be read to its end
         assert(sheet:IsShown() and page.offset == 0 and sheet.height > 40, release.version)
         page:ScrollTo(99999) assert(page.offset == math.max(0, sheet.height - page.height) and page.bar.frame:IsShown() == (sheet.height > page.height))
     end
-    W:ShowNews(notes[1]) page.frame.scripts.OnMouseWheel(page.frame, -1) assert(page.offset > 0) page.frame.scripts.OnMouseWheel(page.frame, 1) assert(page.offset == 0)
+    local long for _, r in ipairs(notes) do long = long or page.sheets[r.version].height > page.height and r or nil end W:ShowNews(long) page.frame.scripts.OnMouseWheel(page.frame, -1) assert(page.offset > 0) page.frame.scripts.OnMouseWheel(page.frame, 1) assert(page.offset == 0)
     W.modeTabs.buttons.settings:Click() RunTimers() assert(not page.frame:IsShown() and W.settings.frame:IsShown())
     W.modeTabs.buttons.news:Click() W:SetCompact(true) RunTimers() assert(not page.frame:IsShown()) W:SetCompact(false) RunTimers()
     W.modeTabs.buttons.news:Click() assert(page.frame:IsShown()) W.modeTabs.buttons.guides:Click() RunTimers() assert(not page.frame:IsShown() and W.search:IsShown())
@@ -1196,6 +1196,60 @@ SW.Draw(shown, {}) SW.ShowProgress(shown, false) local lit for _, r in ipairs(SW
 assert(lit and not lit:IsShown()) task.text, task.isDone = "Slay 8/8", true SW.Draw(shown, {}) SW.ShowProgress(shown, false) assert(lit:IsShown())
 wait(1) assert(not lit:IsShown()) SW.ShowProgress(shown, false) assert(not lit:IsShown())
 S.Set("motion", false) SW.signature = nil SW.Read()
+
+do -- a step whose places are all of second rank, or that names none, does not send the arrow on to the next one
+    local ref, before, oldStep = source.GetActive(), RXPNS.currentGuide, STEP
+    local process = RXPNS.ProcessGuideTable
+    local function place(x, y, low, arrow) return { tag = "waypoint", zone = 1411, x = x, y = y, arrow = arrow, lowPrio = low } end
+    local hunt = { tag = "complete", questId = 788, text = "Mottled Boar slain: 0/10" }
+    local function read(first)
+        RXPNS.ProcessGuideTable = function(g) local p = {} for k, v in pairs(g) do p[k] = v end p.steps = { { elements = first }, { elements = { place(70, 70, nil, true), { tag = "complete", questId = 1, text = "x: 0/1" } } } } return p end
+        local chapter = source.ReadChapter(ref) RXPNS.ProcessGuideTable = process return chapter.nodes
+    end
+    local nodes = read({ place(40, 41, nil, nil), place(44, 62, "0", true), place(45, 63, "0", true), hunt })
+    assert(#nodes == 2 and nodes[1].step == 1 and nodes[1].kind == "complete" and math.abs(nodes[1].y - 0.62) < 1e-6)
+    nodes = read({ place(40, 41, nil, nil), hunt }) assert(#nodes == 2 and math.abs(nodes[1].y - 0.41) < 1e-6)
+    nodes = read({ place(44, 62, "0", true), place(50, 51, nil, true), hunt }) assert(#nodes == 2 and math.abs(nodes[1].y - 0.51) < 1e-6)
+    nodes = read({ hunt }) assert(#nodes == 1 and nodes[1].step == 2)
+    do -- several places: the arrow goes on with RestedXP, and never to what runs alongside
+        local first, second, done = place(40, 41, nil, true), place(44, 62, nil, true), { tag = "complete", questId = 2, text = "y: 1/1", completed = true }
+        local step, other, beside = { elements = { first, second, hunt } }, {}, place(60, 60, nil, true)
+        local way = RXPNS.activeWaypoints
+        for i, e in ipairs({ first, second, beside }) do e.step, e.instance, e.wx, e.wy = i < 3 and step or other, 1, i * 100, i * 100 end
+        STEP = 1 RXPNS.currentGuide = setmetatable({ steps = { step } }, { __index = before })
+        RXPNS.activeWaypoints = { beside, first, second } assert(source.GetAim().wx == 100)
+        first.parent = done assert(source.GetAim().wx == 200, "a task that is done") first.parent = true
+        first.skip = true assert(source.GetAim().wx == 200, "a place that is reached") assert(source.GetAim().step == 1)
+        RXPNS.activeWaypoints = { beside } assert(source.GetAim().wx == 200, "the last place stays") first.skip = nil
+        RXPNS.activeWaypoints = { beside, first, second } first.lowPrio = true assert(source.GetAim().wx == 200)
+        second.lowPrio = true assert(source.GetAim().wx == 100) RXPNS.activeWaypoints = way
+        assert(#T.Explain() >= 3)
+    end
+    if GF.QuestData.IsAvailable() then
+        STEP = 1 RXPNS.currentGuide = setmetatable({ steps = { { elements = { hunt } } } }, { __index = before })
+        local aim = source.GetAim() assert(aim and aim.step == 1 and aim.map == 1411 and aim.wx and aim.kind == "complete" and source.IsSameAim(aim, source.GetAim()))
+        hunt.completed = true assert(not source.GetAim()) hunt.completed = nil
+        RXPNS.currentGuide.steps[1].elements[2] = place(44, 62, "0", true) assert(not source.GetAim(), "the guide knows a place")
+        RXPNS.currentGuide.steps[1].elements[2] = nil
+        local wait = GF.Wait.Step GF.Wait.Step = function() return 1 end assert(not source.GetAim()) GF.Wait.Step = wait
+    end
+    RXPNS.currentGuide, STEP = before, oldStep
+    -- with a real guide: the goal moves along inside the step, and back to the node that knows what is to be done there
+    local found
+    for i, step in ipairs(before.steps) do
+        local list = {}
+        for _, e in ipairs(step.elements) do if e.tag == "goto" and e.arrow and not e.lowPrio and e.wx then list[#list + 1] = e end end
+        if #list > 1 and not step.completewith and list[1].wx ~= list[2].wx then
+            STEP = i local way = RXPNS.activeWaypoints
+            for _, n in ipairs({ 1, 2, 1 }) do
+                RXPNS.activeWaypoints = { list[n] } list[n].step = step T.Refresh() RunTimers()
+                local goal = T.OwnGoal() assert(goal and goal.step == i and goal.wx == list[n].wx and not goal.isOnRoute, i)
+            end
+            RXPNS.activeWaypoints, found = way, true assert(#T.Explain() > 4) break
+        end
+    end
+    assert(found) STEP = oldStep T.Refresh() RunTimers()
+end
 
 print("size, compact view, settings, way ahead, follow, arrow, step window, buttons, far places: ok")
 

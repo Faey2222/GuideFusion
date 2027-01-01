@@ -21,6 +21,7 @@
 ---@field dungeon string|nil    localized name, only on kind "dungeon"
 ---@field text string|nil      everything the step says
 ---@field title string|nil     only the line that gave the node its kind
+---@field isOnRoute boolean|nil  an aim that is most likely one of the nodes itself
 ---@field path GFPath|nil       walking path from the previous node
 ---@field isPathless boolean|nil  a path was searched but none exists
 ---@field flight number|nil     where a flight goes: id of the flight point
@@ -169,3 +170,4 @@
 ---@field GetDetour (fun(): GFFlightPoint|nil, fun()|nil)|nil  on foot to a flight the character lacks
 ---@field GetAim (fun(): GFNode|nil)|nil  where to go for the current step, if the source knows better than its route
 ---@field IsSameAim (fun(a: GFNode|nil, b: GFNode|nil): boolean)|nil
+---@field ExplainAim (fun(): string[])|nil  the places of the current step, for reports of errors

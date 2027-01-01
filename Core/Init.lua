@@ -29,6 +29,10 @@ SlashCmdList.GUIDEFUSION = function(text)
             ns.Setup.isChecking = false -- also while it is just at it
         end
         ns.Setup.Open()
+    elseif command == "arrow" then
+        for _, line in ipairs(ns.Trip.Explain()) do
+            print("|cff18D2FFGuideFusion|r " .. line)
+        end
     else
         GuideFusion_Toggle()
     end
