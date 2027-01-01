@@ -49,7 +49,7 @@ assert(example and chain and counts.ITEM_DONE > 200)
 -- a quest 0 never follows, and what players reported is judged as it should be
 do
     local always = { isUsable = true }
-    for thing, quest in pairs({ [3248] = 252, [268520] = 95124, [10515] = 3463, [11569] = 4292, [11570] = 4292, [274981] = 95066 }) do
+    for thing, quest in pairs({ [3248] = 252, [268520] = 95124, [10515] = 3463, [11569] = 4292, [11570] = 4292, [274981] = 95066, [12815] = UnitFactionGroup("player") == "Horde" and 5098 or 5097 }) do
         done, log = { [quest] = true }, {} local r = judge(thing, always)
         assert(r.verdict == "useless" and r.quests[1] == quest, thing .. " " .. r.reason)
         assert((r.note ~= nil) == (thing == 10515) and (not r.note or GF.L[r.note]))
@@ -75,6 +75,18 @@ end
 done = { [chain[3]] = true } assert(judge(chain[1], { isUsable = true }).verdict == "unclear")
 done, log = { [chain[3]] = true, [chain[2]] = true }, {} assert(judge(chain[1]).quests[1] ~= chain[2])
 assert(judge(99999999).reason == "ITEM_UNKNOWN")
+-- what the guide says to destroy may go, but never what a quest in the log or an open one asks for
+do
+    local thing, quest, after, always = chain[1], chain[3], chain[2], { isUsable = true }
+    local routes, guide, progress = GuideFusionRoutes, RXPNS.currentGuide, RXPNS.GetGuideProgress
+    GuideFusionRoutes = {} done, log = { [quest] = true }, {} assert(judge(thing, always).reason == "ITEM_CHAIN")
+    RXPNS.currentGuide = { name = "a", group = "b", steps = { { elements = {} }, { elements = { { tag = "destroy", id = thing } } } } }
+    RXPNS.GetGuideProgress = function() return 1 end QI.Learn() assert(judge(thing, always).verdict == "unclear", "before the guide says so")
+    RXPNS.GetGuideProgress = function() return 2 end QI.Learn() assert(judge(thing, always).reason == "ITEM_GUIDE" and judge(thing, always).verdict == "useless")
+    RXPNS.currentGuide = { name = "c", group = "b", steps = { { elements = {} } } } QI.Learn() assert(judge(thing, always).verdict == "useless", "forgotten in the next guide")
+    log[quest] = true assert(judge(thing, always).verdict == "needed") done, log = {}, {} assert(judge(thing, always).verdict ~= "useless")
+    GuideFusionRoutes, RXPNS.currentGuide, RXPNS.GetGuideProgress = routes, guide, progress
+end
 
 -- the page
 done, log = {}, {}
@@ -260,4 +272,91 @@ do
     print(("  arrow and step window agree in %d steps, %d of them without a place"):format(seen, later)) assert(seen > 100 and later > 0)
     GF.Router.Find, GetTime, RXPNS.LoadGuide, RXPNS.GetGuideProgress = find, clock, load, progress
     RXPNS.currentGuide, RXPNS.RXPFrame, RXPNS.activeWaypoints = guide, frame, way
+end
+
+-- The end of a guide with RestedXP's own code: a task alongside or a missing guide kept it at the last step without a word.
+do
+    local source, refs = GF.Sources.Get("restedxp"), GF.Sources.Get("restedxp").GetGuides()
+    local free = setmetatable({}, { __index = function() return function() end end })
+    local saved, said, window = {}, nil, RXPNS.RXPFrame
+    for key, value in pairs({ inventoryManager = free, targeting = free, comms = free, UpdateMap = free.x, ScheduleTask = free.x, SendEvent = free.x,
+        QueueMessage = free.x, UpdateItemFrame = free.x, v2 = { IsEnabled = function() return true end, events = { Trigger = function(_, event, steps) if event == "UpdateActiveSteps" then RXPNS.RXPFrame = { activeSteps = steps } end end }, state = { player = {} }, ClearActiveStepEventWatchers = free.x } }) do
+        saved[key], RXPNS[key] = RXPNS[key] or false, value
+    end
+    local setStep, load, guide, announce, lead = RXPNS.SetStep, RXPNS.LoadGuide, RXPNS.currentGuide, GF.Notice.Announce, GuideFusionRoutes and GuideFusionRoutes.lead
+    GuideFusionRoutes = GuideFusionRoutes or {} GuideFusionRoutes.lead = "restedxp"
+    hooksecurefunc = function(owner, key, after) local before = owner[key] owner[key] = function(...) local r = before(...) after(...) return r end end
+    local stepped = MESSAGES.RXP_STEP_ACTIVATED source.OnStepChanged(function() end) MESSAGES.RXP_STEP_ACTIVATED = stepped hooksecurefunc = function() end
+    local opened
+    RXPNS.LoadGuide = function(_, each) opened = each.name RXPNS.currentGuide = { name = each.name, group = each.group, key = each.name, steps = { { elements = {}, index = 1, level = 0 } }, labels = {}, version = 1 } end
+    GF.Notice.Announce = function(_, _, text, note, _, label) said = { text, note, label } end
+    local function finish(isBlocked, next)
+        local last = { elements = { { tag = "fly", text = "Fly to Winterspring" } }, index = 2, level = 0 }
+        local side = { elements = { { tag = "destroy", id = 1, text = "Side" } }, index = 1, level = 0, sticky = isBlocked or nil }
+        RXPNS.currentGuide = { name = "56-57 X", group = refs[1].group, key = "end" .. tostring(next) .. tostring(isBlocked), steps = { side, last }, labels = {}, next = next, version = 1 }
+        RXPNS.guides[refs[1].group .. "||56-57 X"] = RXPNS.currentGuide
+        RXPCData.stepSkip, RXPCData.guideProgress, RXPNS.lastStepUpdate, opened, said = {}, {}, 0, nil, nil
+        RXPNS.SetStep(2) assert(not source.IsOver() and source.GetState(0).steps[1].lines[1].text:find("Winterspring"))
+        last.elements[1].skip = true RXPNS.UpdateStepCompletion() assert(RXPNS.loadNextStep) RXPNS.loadNextStep = false
+        RXPNS.SetStep(RXPNS.GetGuideProgress() + 1)
+    end
+    local real = refs[2].handle.name
+    GuideFusionRoutes.discards = nil finish(true, real) GuideFusionRoutes.discards = nil MESSAGES.RXP_STEP_ACTIVATED()
+    assert(GuideFusionRoutes.discards[1], "learns what may go only with the list open") RunTimers()
+    finish(false, real) assert(opened == real) RunTimers() GF.Ending.Leave() assert(not said and not source.IsOver(), "spoke although RestedXP went on")
+    finish(true, real) assert(opened == nil and source.IsOver(), "RestedXP went on by itself") RunTimers()
+    assert(opened == real and said and said[2]:find(GF.Theme.RouteName(refs[2].name), 1, true) and not source.IsOver(), "stayed at the last step")
+    MOCK_COMBAT = true finish(true, real) RunTimers() assert(opened == nil and not said) MOCK_COMBAT = nil GF.Ending.Leave() assert(opened == real, "not after the fight")
+    finish(false, "Group\\57-58 Nowhere;58-59 Other") RunTimers()
+    assert(opened == nil and said[2] == GF.L.GUIDE_DONE_MISSING:format("57-58 Nowhere") and said[3] == GF.L.MORE_RECOMMENDED, said and said[2] or "silent")
+    said = nil GF.Ending.Leave() assert(not said, "said twice") assert(source.GetState(0).steps[1].lines[1].text == GF.L.GUIDE_OVER)
+    GF.Trip.Refresh() RunTimers() assert(GF.Trip.Goal() == nil, "the arrow still leads to the finished step")
+    source.GoToStep(-1) assert(not source.IsOver(), "over although the player went back")
+    finish(false, nil) RunTimers() assert(said[2] == GF.L.GUIDE_OVER)
+    -- started by the player at its last step it begins anew; in the middle, or as an open tab, it goes on
+    local target, total = refs[2], source.ReadChapter(refs[2]).steps assert(total > 3)
+    local function startAt(step, isResumed)
+        RXPNS.SaveGuideProgress(RXPNS.guides[target.handle.group .. "||" .. target.handle.name], step)
+        assert(GF.Sources.Activate(target, isResumed)) return (RXPNS.GetGuideProgress(RXPNS.guides[target.handle.group .. "||" .. target.handle.name]))
+    end
+    RXPNS.LoadGuide = function() end
+    local P, step = GF.Progress, startAt(3) GuideFusionRoutes.ended = nil
+    target.revision = "anew" -- the one before is known as done by its quests
+    P.Remember(target, { -1, -2 }, total) RXPNS.currentGuide = nil
+    local facts = GF.RouteAdapter.Facts GF.RouteAdapter.Facts = function() return { IsDone = function() return false end } end
+    assert(not P.IsCompleted(target) and not source.HasEnded(target, nil), "ticked off in the middle") startAt(total, true)
+    assert(P.IsCompleted(target) and W:GuideRow(target, "guides").tailIcon == "done", "no tick at the last step") GuideFusionRoutes.ended, GF.RouteAdapter.Facts = nil, facts
+    assert(startAt(total) == 1, "over as soon as it opens") assert(startAt(3) == 3, "lost its place") assert(startAt(total, true) == total, "a tab lost its place")
+    startAt(total) assert(step == 3 and P.HasEnded(target) and not source.HasEnded(target, total), "the tick is gone once it begins anew") GuideFusionRoutes.ended = nil
+    for key, value in pairs(saved) do RXPNS[key] = value or nil end RXPNS.RXPFrame, RXPNS.guides[refs[1].group .. "||56-57 X"] = window, nil
+    RXPNS.SetStep, RXPNS.LoadGuide, RXPNS.currentGuide, GF.Notice.Announce, GuideFusionRoutes.lead = setStep, load, guide, announce, lead
+    print("  end of a guide: next one, task alongside, fight, missing guide")
+end
+
+-- while the list looks for what is done it says so, and stops once the ticks are there
+do
+    local P, timer, later = GF.Progress, C_Timer.After, {}
+    W.category, W.query = "all", "" W.modeTabs.buttons.guides:Click() RunTimers()
+    W.isCounting = false for _, ref in ipairs(GF.Sources.GetGuides()) do P.Remember({ sourceId = ref.sourceId, id = ref.id, revision = "old" }) end
+    local levelOf = UnitLevel UnitLevel = function() return 60 end -- old enough for every guide
+    GuideFusionRoutes.counted = nil C_Timer.After = function(_, go) later[#later + 1] = go end
+    W:ShowGuides() local counter = W.counter assert(W.isCounting and counter:IsShown() and P.Share() and not W.pageNote:IsShown(), "nothing says that it is loading")
+    counter.scripts.OnUpdate(counter, 0.3) local said = counter.text:GetText() assert(said:find("%d"), said)
+    W:ShowNews() assert(not counter:IsShown(), "on another page") W.modeTabs.buttons.guides:Click() assert(counter:IsShown())
+    local at = 1 while later[at] do later[at]() at = at + 1 end
+    assert(not W.isCounting and not counter:IsShown() and P.Share() == nil, "goes on although all is known")
+    assert(W.pageNote:IsShown(), "the number of guides is gone")
+    -- after a reload the numbers of last time are there, and only what is not finished is read again, without a word
+    local refs, facts, has = P.Uncounted(GF.Sources.GetGuides()), GF.RouteAdapter.Facts, {} assert(#refs == 0)
+    for _, ref in ipairs(GF.Sources.GetGuides()) do local done, total = P.Of(ref) if done and total > 0 then refs[#refs + 1], has[ref] = ref, done end end
+    local target = assert(refs[1]) local key = target.sourceId .. ":" .. target.id local stored = assert(GuideFusionRoutes.counted[key])
+    for _, value in pairs(stored) do assert(type(value) ~= "table", "stores the quests of a guide") end
+    local function reload() for _, ref in ipairs(refs) do P.Remember({ sourceId = ref.sourceId, id = ref.id, revision = "old" }) end W.isCounting, later = false, {} end
+    reload() stored.done, stored.total = 1, 4 assert(#P.Pending({ target }) == 1 and not P.HasUnknown({ target }))
+    local done, total = P.Of(target) assert(done == 1 and total == 4, "forgot the numbers")
+    W:ShowGuides() assert(W.isCounting and not counter:IsShown() and W.pageNote:IsShown(), "says that it checks although all is known")
+    at = 1 while later[at] do later[at]() at = at + 1 end assert(P.Of(target) == has[target] and stored ~= GuideFusionRoutes.counted[key], "the old numbers stay")
+    reload() stored = GuideFusionRoutes.counted[key] stored.done, stored.total = 4, 4 assert(#P.Pending({ target }) == 0, "reads a finished guide again")
+    stored.revision = "changed" assert(#P.Pending({ target }) == 1 and P.HasUnknown({ target }) and P.Of(target) == nil, "numbers of an older guide")
+    C_Timer.After, UnitLevel = timer, levelOf
 end

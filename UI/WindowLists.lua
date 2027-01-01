@@ -317,8 +317,10 @@ function Window:AddRecommended(rows, refs)
     rows[#rows + 1] = { text = L.FOR_LEVEL:format(level), isSection = true }
     local unread = Advisor.Unread(refs, level)
     if #unread > 0 then
-        rows[#rows + 1] = { text = self.isInCombat and L.SCAN_COMBAT or L.CHECKING_QUESTS, isHint = true }
         self:CountQuests(unread)
+    end
+    if Progress.HasUnknown(unread) then
+        rows[#rows + 1] = { text = self.isInCombat and L.SCAN_COMBAT or L.CHECKING_QUESTS, isHint = true }
         return
     end
     local found, finished = Advisor.Recommend(refs, level, self.wish)
@@ -344,15 +346,61 @@ function Window:AddRecommended(rows, refs)
     end
 end
 
+-- A light runs along the line below the title while the ticks are still missing. Seconds for one run, and its length.
+local RUN_SECONDS, LIGHT = 1.3, 46
+local COUNTER_WIDTH, COUNTER_TEXT_SECONDS = 210, 0.2
+
+--- Says below the title that the guides are still being looked through for what is done.
+function Window:CreateCounter()
+    local counter = CreateFrame("Frame", nil, self.frame)
+    counter:SetSize(COUNTER_WIDTH, 16)
+    counter:SetPoint("LEFT", self.pageNote, "LEFT")
+    counter.text = Theme.Text(counter, "body", Theme.colors.accent)
+    counter.text:SetPoint("LEFT")
+    counter.bar = Theme.Bar(counter, COUNTER_WIDTH, 2)
+    counter.bar:SetPoint("TOPLEFT", counter, "BOTTOMLEFT", 0, -3)
+    counter.light = Theme.Texture(counter.bar, "OVERLAY", nil, Theme.colors.bright)
+    counter.light:SetHeight(2)
+    local age, sinceText = 0, COUNTER_TEXT_SECONDS
+    counter:SetScript("OnShow", function() sinceText = COUNTER_TEXT_SECONDS end)
+    counter:SetScript("OnUpdate", function(_, elapsed)
+        age, sinceText = (age + elapsed) % RUN_SECONDS, sinceText + elapsed
+        if sinceText >= COUNTER_TEXT_SECONDS then
+            sinceText = 0
+            local share = Progress.Share() or 0
+            counter.text:SetText(InCombatLockdown() and L.SCAN_COMBAT or L.COUNTING:format(math.floor(share * 100)))
+            counter.bar.fill:SetWidth(math.max(1, COUNTER_WIDTH * share))
+        end
+        counter.light:SetShown(Settings.Get("motion") and not InCombatLockdown())
+        -- It comes in at the left edge and leaves at the right one.
+        local from = (COUNTER_WIDTH + LIGHT) * age / RUN_SECONDS - LIGHT
+        local left, right = math.max(0, from), math.min(COUNTER_WIDTH, from + LIGHT)
+        counter.light:SetPoint("LEFT", left, 0)
+        counter.light:SetWidth(math.max(1, right - left))
+        counter.light:SetAlpha(0.75)
+    end)
+    counter:Hide()
+    self.counter = counter
+end
+
+--- Numbers from last time are brought up to date without a word.
+function Window:RefreshCounter()
+    local isShown = self.isCounting == true and self.isFirstCount == true and self.mode == "guides" and self.area == "library" and self.category ~= "ideal"
+    self.counter:SetShown(isShown)
+    self.pageNote:SetShown(self.pageTitle:IsShown() and not isShown) -- it stands in the same place
+end
+
 --- Reads what the character has done of these guides, then shows the recommendations.
 ---@param refs GFGuideRef[]
 function Window:CountQuests(refs)
     if self.isCounting then
         return
     end
-    self.isCounting = true
+    self.isCounting, self.isFirstCount = true, Progress.HasUnknown(refs)
+    self:RefreshCounter()
     Progress.Read(refs, function()
         self.isCounting = false
+        self:RefreshCounter()
         if self.mode == "guides" and self.category == "recommended" and self.query == "" then
             self:ShowGuides()
         end
@@ -366,9 +414,11 @@ function Window:FindCompleted(refs)
     if #uncounted == 0 then
         return
     end
-    self.isCounting = true
+    self.isCounting, self.isFirstCount = true, Progress.HasUnknown(uncounted)
+    self:RefreshCounter()
     Progress.Read(uncounted, function()
         self.isCounting = false
+        self:RefreshCounter()
         if self.mode == "guides" and self.frame:IsShown() and not self.isCreating and not self.panel.route then
             self:ShowGuides()
         end
@@ -548,6 +598,7 @@ function Window:ShowGuides()
         .. (isIdeal and L.IDEAL_FROM:format(UnitLevel("player"), self:IdealTarget())
             or count < total and L.COUNT_OF:format(count, countText(total)) or countText(count)))
     self:RefreshControls()
+    self:RefreshCounter()
     self.list:SetRows(rows, self.query ~= "" and "matches" or "guides:" .. self.category)
     if #pending > 0 then
         self:ScanDungeons(refs, pending)

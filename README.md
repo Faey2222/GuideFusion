@@ -8,7 +8,7 @@ single guide, such as adapting routes, making own ones and sharing them in a gro
 have the same addons and guides. GuideFusion is an independent project and not affiliated with
 RestedXP or any other addon it works with.
 
-**Status: 0.37.7, an early version. Expect rough edges and please report what goes wrong.**
+**Status: 0.37.8, an early version. Expect rough edges and please report what goes wrong.**
 
 ## Install
 
@@ -57,7 +57,7 @@ Without RestedXP Guides, GuideFusion follows its own guides itself. This is new 
 - **Far places**: the route takes the fastest way, on foot, by known flight paths, ship, zeppelin or tram.
 - **Direction arrow**: points along the walking path and shows distance and time. Drag to move.
 - **Dead**: arrow and route turn red and lead to your corpse. Back to life, the guide goes on where it was.
-- **Bronze**: step window, tab, arrow and route turn from blue to bronze while a guide from another addon is active. A strip below its name says which addon that is.
+- **Bronze**: step window, tab, arrow and route turn from blue to bronze while a route from DungeonJournal is active. A strip below its name says where it comes from. Guides from RestedXP and Polestar both stay blue.
 - **Own destinations**: **Find a place** above the map (in the step window: menu) leads to the
   nearest flight master, inn, repair and so on (needs QuestieDB). Shift-click on the map or right-click a sign leads anywhere. The guide goes on after arrival.
 - The gear opens the settings: style, colour and width of the route, minimap, world map, arrow, step

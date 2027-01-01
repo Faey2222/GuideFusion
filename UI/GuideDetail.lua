@@ -127,7 +127,9 @@ local function factsOf(ref, journey)
             end
         end
         facts.steps = steps > 0 and tostring(steps) or nil
-        facts.quests = quests > 0 and (finished > 0 and L.QUESTS_DONE:format(finished, quests) or tostring(quests)) or nil
+        local isCompleted = ns.Progress.IsCompleted(ref) and finished < quests
+        facts.quests = quests > 0 and (finished > 0 and (isCompleted and L.QUESTS_LEFT_OUT or L.QUESTS_DONE):format(finished, quests)
+            or tostring(quests)) or nil
         facts.zones = zonesOf(journey)
         facts.dungeons = #dungeons > 0 and table.concat(dungeons, ", ") or nil
     end
@@ -146,7 +148,8 @@ function Detail:PlaceChips(ref, journey, isActive, hasDungeons, top)
     local chapter = journey and journey.chapters[1]
     ---@type number|nil, number
     local levels, from = nil, 0
-    if chapter then
+    local isCompleted = ns.Progress.IsCompleted(ref)
+    if chapter and not isCompleted then
         levels, from = ns.Progress.Estimate(ref, chapter.questIds or {}, chapter.goals or {})
     end
     local gain = levels and Theme.LevelGain(levels)
@@ -156,7 +159,7 @@ function Detail:PlaceChips(ref, journey, isActive, hasDungeons, top)
         { text = range and L.LEVEL_RANGE:format(range), color = fit or Theme.colors.text },
         { text = gain, color = Theme.colors.text, tip = gain and L.GAIN_HINT:format(gain, math.floor(from)) },
         { text = isActive and L.CURRENT_GUIDE or nil, color = Theme.colors.accent },
-        { text = ns.Progress.IsCompleted(ref) and L.COMPLETED or nil, color = Theme.colors.done },
+        { text = isCompleted and L.COMPLETED or nil, color = Theme.colors.done },
         { text = hasDungeons and L.WITH_DUNGEONS or nil, color = Theme.kinds.dungeon },
     }
     for i, chip in ipairs(self.chips) do

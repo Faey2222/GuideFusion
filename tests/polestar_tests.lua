@@ -44,7 +44,7 @@ print("   " .. #refs .. " guides, " .. nodes .. " places")
 
 -- the lists of the window know them, and those for leveling can be adapted
 assert(GF.DungeonIndex.Groups(refs)[1].name == "Polestar: " .. GF.L.POLESTAR_Leveling)
-assert(GF.Routes.IsForeign(refs[1]) and GF.Routes.OriginName(refs[1]) == "Polestar")
+assert(not GF.Routes.IsForeign(refs[1]) and GF.Routes.OriginName(refs[1]) == nil, "another look than RestedXP")
 for _, ref in ipairs(refs) do assert(Src.CanAdapt(ref) == not ref.isSide) end
 do -- all of them that lead through levels are a base for dynamic guides
     local count = 0
@@ -172,7 +172,7 @@ do
 end
 
 -- window, arrow, tabs and buttons take it from there
-SW.Read() SW.TidyUp() assert(SW.frame:IsShown() and SW.frame.name:GetText() ~= "" and GF.Theme.isForeign)
+SW.Read() SW.TidyUp() assert(SW.frame:IsShown() and SW.frame.name:GetText() ~= "" and not GF.Theme.isForeign)
 T.Refresh() RunTimers()
 local aim = P.GetAim()
 assert(aim and T.Goal() and T.Goal().title == aim.title and T.Purpose().title == aim.title)
@@ -279,8 +279,14 @@ do
     local index, view = E.GetStepIndex, nil
     E.GetStepIndex = function() return view end
     local done = P.GetState(3)
-    assert(done.steps[1].lines[1].text == GF.L.POLESTAR_DONE and done.step == done.total and #done.following == 0)
+    assert(done.steps[1].lines[1].text == GF.L.GUIDE_OVER and done.step == done.total and #done.following == 0)
     E.GetStepIndex = index
+    do -- Polestar's own record of what is done gives the tick
+        local mine, other = Src.GetActive(), nil
+        for _, each in ipairs(GF.Sources.Get("polestar").GetGuides()) do if not other and each.id ~= mine.id then other = each end end
+        local kept = Polestar.CharState().guideDone[other.id] Polestar.CharState().guideDone[other.id] = nil assert(not GF.Progress.HasEnded(other))
+        Polestar.CharState().guideDone[other.id] = true assert(GF.Progress.IsCompleted(other), "no tick") Polestar.CharState().guideDone[other.id] = kept
+    end
 end
 
 -- its notes at quests, its button in the quest details and its walking maps go along with what GuideFusion replaces

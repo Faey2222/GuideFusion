@@ -547,7 +547,9 @@ end
 local function sync()
     isSyncPending = false
     local ref, step = Sources.GetActive()
-    if not isWanted() or not ref or not step then
+    local leader = ref and Sources.Get(ref.sourceId)
+    local isOver = leader and leader.IsOver and leader.IsOver() or false
+    if not isWanted() or not ref or not step or isOver then
         journey, loadedKey, goal, detour, aim, reported = nil, nil, nil, nil, nil, nil
         restart(isWanted())
         return

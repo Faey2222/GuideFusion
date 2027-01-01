@@ -41,6 +41,37 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.8",
+        changed = {
+            news("Same look for RestedXP and Polestar",
+                "Guides from Polestar are now blue, like those from RestedXP. Only routes from DungeonJournal are bronze.",
+                "RestedXP und Polestar sehen gleich aus",
+                "Guides von Polestar sind jetzt blau, genau wie die von RestedXP. Bronze sind nur noch Routen aus DungeonJournal."),
+            news("Your progress is there at once",
+                "GuideFusion remembers which guides you have completed, so the ticks no longer have to load after every /reload. Only the first time your progress is checked. A moving line shows how far that has got.",
+                "Dein Fortschritt ist sofort da",
+                "GuideFusion merkt sich, welche Guides du abgeschlossen hast. Die Haken müssen also nicht mehr nach jedem /reload laden. Nur beim ersten Mal wird dein Fortschritt geprüft. Eine Laufleiste zeigt, wie weit das ist."),
+        },
+        fixed = {
+            news("The next guide opens",
+                "At the end of a guide from RestedXP the last step came back after you ticked it off. Now the next guide opens. If you do not have it, a message tells you its name.",
+                "Der nächste Guide öffnet sich",
+                "Am Ende eines Guides von RestedXP kam der letzte Schritt nach dem Abhaken wieder. Jetzt öffnet sich der nächste Guide. Fehlt er bei dir, nennt dir eine Meldung seinen Namen."),
+            news("Completed guides get their tick",
+                "A guide you had gone through to its last step looked unfinished if you had left out quests. Now it gets its tick and is no longer recommended. This goes for RestedXP and Polestar.",
+                "Abgeschlossene Guides bekommen ihren Haken",
+                "Ein Guide, den du bis zum letzten Schritt gespielt hast, sah unfertig aus, wenn du Quests ausgelassen hattest. Jetzt bekommt er den Haken und wird nicht mehr empfohlen. Das gilt für RestedXP und Polestar."),
+            news("Starting a finished guide again",
+                "A guide from RestedXP that you had left at its last step ended as soon as you started it again. Now it begins at its first step.",
+                "Beendeten Guide neu starten",
+                "Ein Guide von RestedXP, der zuletzt beim letzten Schritt stand, endete beim erneuten Starten sofort. Jetzt beginnt er wieder beim ersten Schritt."),
+            news("Quest items your guide wants destroyed",
+                "If a guide from RestedXP tells you to destroy a quest item, it is now listed under \"No longer needed\" instead of \"Unclear\". Items you still need for a quest stay protected.",
+                "Questitems, die du laut Guide zerstören sollst",
+                "Sollst du laut RestedXP-Guide ein Questitem zerstören, steht es jetzt unter „Nicht mehr nötig“ statt unter „Unklar“. Was du noch für eine Quest brauchst, bleibt geschützt."),
+        },
+    },
+    {
         version = "0.37.7",
         fixed = {
             news("Arrow and step window agree",

@@ -421,6 +421,7 @@ function Window:CreateHeads()
     self.pageTitle:SetPoint("LEFT", frame, "TOPLEFT", pageLeft, -36)
     self.pageNote = Theme.Text(frame, "body", Theme.colors.muted)
     self.pageNote:SetPoint("LEFT", frame, "TOPLEFT", pageLeft, -61)
+    self:CreateCounter()
     self.wishTabs = Theme.Tabs(frame, TAB_HEIGHT, TAB_PADDING, {
         { key = "any", text = L.WISH_any }, { key = "yes", text = L.WISH_yes }, { key = "no", text = L.WISH_no },
     }, function(wish)
@@ -584,6 +585,7 @@ function Window:Arrange()
     end
     self.pageTitle:SetShown(isSide)
     self.pageNote:SetShown(isSide)
+    self:RefreshCounter()
     self.title:SetShown(isRoute)
     self.titleBadge:SetShown(isRoute and self.titleBadge.hasLevels)
     self.list.frame:SetShown(isLibrary or isRoute)

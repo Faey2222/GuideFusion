@@ -193,9 +193,10 @@ end
 
 --- Starts a guide and lets it lead.
 ---@param wanted GFGuideRef
+---@param isResumed boolean|nil  it is open already: goes on where it was left, even at the last step
 ---@return boolean
 ---@return string|nil err
-function Sources.Activate(wanted)
+function Sources.Activate(wanted, isResumed)
     local ref, problem = Sources.Adopt(wanted)
     if not ref then
         return false, problem
@@ -203,6 +204,9 @@ function Sources.Activate(wanted)
     local source = Sources.Get(ref.sourceId)
     if not source then
         return false, ns.L.GUIDE_GONE
+    end
+    if source.Rewind and not isResumed and not InCombatLockdown() then
+        source.Rewind(ref)
     end
     local ok, err = source.Activate(ref)
     if ok then

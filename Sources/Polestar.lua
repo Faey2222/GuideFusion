@@ -5,7 +5,7 @@ local _, ns = ...
 -- guides are only read: a dynamic guide takes the steps it needs, see PolestarRoutes.lua. Its functions may change with every version, so each call
 -- is guarded and a version that lacks one of them counts as not installed.
 ---@class GFPolestarSource: GFSource
-local Polestar = { id = "polestar", title = "Polestar", isForeign = true }
+local Polestar = { id = "polestar", title = "Polestar" }
 
 local REQUIRED = {
     [""] = { "On" },
@@ -562,6 +562,13 @@ end
 
 -- Following a guide --------------------------------------------------------------------------
 
+--- Polestar keeps a record of the guides that are done.
+function Polestar.HasEnded(ref)
+    local state = ask("", "CharState")
+    local ended = type(state) == "table" and state.guideDone
+    return type(ended) == "table" and ended[ref.id] == true
+end
+
 function Polestar.Activate(ref)
     if not getAddon() then
         return false, ns.L.POLESTAR_MISMATCH
@@ -683,7 +690,7 @@ local function activeSteps(guide)
     local index = ask("Engine", "GetStepIndex")
     local view = index and viewOf(index)
     if not view then
-        return { { index = nil, isMain = true, lines = { { text = ns.L.POLESTAR_DONE, icon = "done", isDone = false } } } }
+        return { { index = nil, isMain = true, lines = { { text = ns.L.GUIDE_OVER, icon = "done", isDone = false } } } }
     end
     local lines = linesOf(view.goals, index)
     local title, advice = clean(view.title), clean(view.note)

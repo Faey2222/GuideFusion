@@ -512,6 +512,81 @@ function RestedXP.GetNext(ref)
     return ok and following and makeRef(following, nil, routeSettings(rxp)) or nil
 end
 
+--- What the guide itself calls the one after it, even if the player does not have that.
+---@param ref GFGuideRef
+---@return string|nil
+function RestedXP.NextName(ref)
+    local rxp = getRXP()
+    local guide = rxp and liveGuide(rxp, ref)
+    local first = guide and type(guide.next) == "string" and guide.next:match("^%s*([^;]+)")
+    local name = first and first:gsub("^.*\\", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return name ~= "" and name or nil
+end
+
+-- The guide whose last step is done although RestedXP stayed with it: it knows no guide to go on with, or waits for a
+-- task that runs alongside. Then it opens the last step again and says nothing.
+---@type table|nil
+local overGuide
+
+--- Watches RestedXP go beyond the last step. It does so once the step is done, and when the player asks for the next one.
+---@param rxp table
+local function watchEnd(rxp)
+    hooksecurefunc(rxp, "SetStep", function(first, second)
+        local index, guide = type(first) == "table" and second or first, rxp.currentGuide
+        local steps = guide and not guide.empty and not guide.loop and guide.steps
+        if type(index) ~= "number" or not steps or #steps == 0 then
+            return
+        elseif index <= #steps then
+            if index < #steps or overGuide ~= guide then
+                overGuide = nil
+            end
+        -- If it went on, the guide is another one by now, which is not at its end.
+        elseif index == #steps + 1 and rxp.GetGuideProgress() == #steps and overGuide ~= guide then
+            overGuide = guide
+            C_Timer.After(0, function() ns.Ending.Leave() end)
+        end
+    end)
+end
+
+function RestedXP.IsOver()
+    local rxp = getRXP()
+    return overGuide ~= nil and rxp ~= nil and rxp.currentGuide == overGuide
+end
+
+--- RestedXP remembers the step of every guide, also of those that are closed.
+---@param ref GFGuideRef
+---@return number
+local function savedStep(ref)
+    local rxp = getRXP()
+    local guide = rxp and liveGuide(rxp, ref)
+    if not rxp or not guide or rxp.isOwn or type(rxp.GetGuideProgress) ~= "function" then
+        return 1
+    end
+    local ok, step = pcall(rxp.GetGuideProgress, guide)
+    return ok and tonumber(step) or 1
+end
+
+function RestedXP.HasEnded(ref, steps)
+    return steps ~= nil and steps > 1 and savedStep(ref) >= steps
+end
+
+--- One that was left at its last step would be over as soon as it opens.
+---@param ref GFGuideRef
+function RestedXP.Rewind(ref)
+    local rxp = getRXP()
+    local guide = rxp and liveGuide(rxp, ref)
+    local active = RestedXP.GetActive()
+    if not guide or active and active.id == ref.id or type(rxp.SaveGuideProgress) ~= "function" then
+        return
+    end
+    local step = savedStep(ref)
+    local chapter = step > 1 and RestedXP.ReadChapter(ref)
+    if chapter and RestedXP.HasEnded(ref, chapter.steps) then
+        ns.Progress.MarkEnded(ref) -- it stays ticked off, although it begins anew
+        rxp.SaveGuideProgress(guide, 1)
+    end
+end
+
 function RestedXP.Activate(ref)
     local rxp = getRXP()
     local guide = rxp and liveGuide(rxp, ref)
@@ -545,6 +620,9 @@ function RestedXP.OnStepChanged(callback)
     local rxp = getRXP()
     if rxp and type(rxp.UpdateArrowData) == "function" then
         hooksecurefunc(rxp, "UpdateArrowData", function() ns.Trip.Refresh() end)
+    end
+    if rxp and not rxp.isOwn and type(rxp.SetStep) == "function" then
+        watchEnd(rxp)
     end
 end
 
@@ -1540,6 +1618,10 @@ function RestedXP.GetState(ahead)
             end
         end
     end
+    local ref = RestedXP.IsOver() and RestedXP.GetActive()
+    if ref and not ns.Routes.Of(ref) then
+        steps = { { index = current, isMain = true, lines = { { text = ns.L.GUIDE_OVER, icon = "done", isDone = false } } } }
+    end
     return {
         name = guide.displayname or guide.name, step = current, total = #guide.steps, steps = steps, map = map,
         following = readFollowing(rxp, guide.steps, current, ahead),
@@ -1618,11 +1700,27 @@ function RestedXP.GetDetour()
     return nil, nil
 end
 
+function RestedXP.GetDiscards()
+    ---@type number[]
+    local items = {}
+    local rxp = getRXP()
+    local guide = rxp and rxp.currentGuide
+    local _, current = RestedXP.GetActive()
+    for index = 1, current and guide and not guide.empty and guide.steps and math.min(current, #guide.steps) or 0 do
+        for _, element in ipairs(guide.steps[index].elements or {}) do
+            if element.tag == "destroy" and type(element.id) == "number" then
+                items[#items + 1] = element.id
+            end
+        end
+    end
+    return items
+end
+
 function RestedXP.SetStep(index)
     local rxp = getRXP()
     local steps = rxp and rxp.currentGuide and rxp.currentGuide.steps
     if steps and steps[index] and type(rxp.SetStep) == "function" then
-        steps[index].completed = nil
+        steps[index].completed, overGuide = nil, nil
         rxp.SetStep(index)
     end
 end

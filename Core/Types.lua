@@ -143,7 +143,7 @@
 ---@class GFSource
 ---@field id string
 ---@field title string
----@field isForeign boolean|nil  shown in bronze, with the name of its addon
+---@field isForeign boolean|nil  shown in bronze, with the name of its addon: routes, not the guides of RestedXP or Polestar
 ---@field Rest fun()|nil  closes its guides while another addon leads
 ---@field isFixed boolean|nil    its guides can be followed but not adapted
 ---@field isCatalog boolean|nil  only offers guides: a started one becomes a route of the player
@@ -156,7 +156,11 @@
 ---@field GetActive fun(): GFGuideRef|nil, number|nil
 ---@field ReadChapter fun(ref: GFGuideRef): GFChapter|nil, string|nil
 ---@field GetNext fun(ref: GFGuideRef): GFGuideRef|nil
+---@field NextName (fun(ref: GFGuideRef): string|nil)|nil  even if the player does not have that guide
+---@field IsOver (fun(): boolean)|nil  the last step is done, but the addon could not go on to another guide
+---@field HasEnded (fun(ref: GFGuideRef, steps: number|nil): boolean)|nil  the player went through to the last of its steps
 ---@field Activate fun(ref: GFGuideRef): boolean, string|nil
+---@field Rewind fun(ref: GFGuideRef)|nil  a guide that was left at its last step begins anew
 ---@field OnGuideChanged fun(callback: fun())
 ---@field OnStepChanged fun(callback: fun())
 ---@field GetState fun(ahead: number): GFGuideState|nil
@@ -170,6 +174,7 @@
 ---@field GetTimers fun(): GFTimer[]            the first to end first
 ---@field GetButtons fun(): GFActionButton[]
 ---@field SetVisible fun(isWindowVisible: boolean, isArrowVisible: boolean, areButtonsVisible: boolean, areWorldPinsVisible: boolean, areMinimapPinsVisible: boolean)  the addon's own windows
+---@field GetDiscards (fun(): number[])|nil  items the guide has told the player to destroy so far
 ---@field GetDetour (fun(): GFFlightPoint|nil, fun()|nil)|nil  on foot to a flight the character lacks
 ---@field GetAim (fun(): GFNode|nil)|nil  where to go for the current step, if the source knows better than its route
 ---@field IsSameAim (fun(a: GFNode|nil, b: GFNode|nil): boolean)|nil

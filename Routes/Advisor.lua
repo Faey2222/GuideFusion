@@ -127,7 +127,7 @@ function Advisor.Recommend(refs, level, wish)
             local source = Sources.Get(advice.ref.sourceId)
             -- What a catalog offers holds only what is left to do.
             local isEmpty = source ~= nil and source.isCatalog and advice.done ~= nil and advice.total == 0
-            if isEmpty or Progress.IsFinished(advice.done, advice.total) then
+            if isEmpty or Progress.IsFinished(advice.done, advice.total) or Progress.HasEnded(advice.ref) then
                 finished = finished + 1
             else
                 distinct[#distinct + 1] = advice

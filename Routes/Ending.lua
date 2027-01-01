@@ -4,7 +4,7 @@ local L, Adapter, Routes = ns.L, ns.RouteAdapter, ns.Routes
 local Tabs, Settings, Sources = ns.Tabs, ns.Settings, ns.Sources
 
 -- Closes a guide made by GuideFusion once its last step is done, and says so. The guide addon
--- would stay at that step. Guides of other addons are left to those.
+-- would stay at that step. Guides of other addons go on by themselves. Where RestedXP fails to, this helps out.
 ---@class GFEnding
 local Ending = {}
 ns.Ending = Ending
@@ -81,6 +81,43 @@ function Ending.Look()
     close(route, ref)
 end
 
+---@type string|nil  id of the guide the player was told about
+local told
+
+--- RestedXP is done with the last step but stayed there: opens the guide after it, or says that there is none.
+function Ending.Leave()
+    local ref = Sources.GetActive()
+    local source = ref and Sources.Get(ref.sourceId)
+    if not ref or not source or not source.IsOver or not source.IsOver() then
+        told = nil
+        return
+    elseif InCombatLockdown() or told == ref.id then
+        return
+    end
+    ns.QuestItems.Learn()
+    local following, own = source.GetNext(ref), Routes.Of(ref)
+    local hasGoneOn = following and following.id ~= ref.id and source.Activate(following)
+    if own then
+        return -- the next chapter is open, and the end of the last one is looked after above
+    end
+    Settings.PlaySound("finished")
+    if following and hasGoneOn then
+        ns.Notice.Announce("done", L.GUIDE_DONE, ns.Theme.RouteName(ref.name), L.GUIDE_DONE_NEXT:format(ns.Theme.RouteName(following.name)))
+    else
+        told = ref.id
+        local name = source.NextName and source.NextName(ref)
+        ns.Notice.Announce("done", L.GUIDE_DONE, ns.Theme.RouteName(ref.name), name and L.GUIDE_DONE_MISSING:format(name) or L.GUIDE_OVER,
+            false, L.MORE_RECOMMENDED, function() ns.MainWindow:OpenRecommended() end)
+    end
+    ns.StepWindow.Read()
+    ns.Trip.Refresh()
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function() C_Timer.NewTicker(LOOK_SECONDS, Ending.Look) end)
+events:SetScript("OnEvent", function()
+    C_Timer.NewTicker(LOOK_SECONDS, function()
+        Ending.Look()
+        Ending.Leave()
+    end)
+end)

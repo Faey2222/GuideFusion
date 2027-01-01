@@ -40,8 +40,9 @@ local FRAME_MILLISECONDS = 8
 local UNCOMMON = 2
 
 -- What the quest data does not tell. Items that can go after a quest, whatever comes after it.
----@type table<number, number>
-local DONE_AFTER = { [3248] = 252, [10515] = 3463 }
+-- Of several quests any one will do, such as those of both factions.
+---@type table<number, number[]>
+local DONE_AFTER = { [3248] = { 252 }, [10515] = { 3463 }, [12815] = { 5097, 5098 } }
 ---@type table<number, string>
 local NOTES = { [10515] = "ITEM_NOTE_TORCH" }
 -- Materials for professions, which quests only ask for as well.
@@ -251,6 +252,23 @@ local function openContinuation(quests, state)
     return nil
 end
 
+--- Remembers what the running guide has told the player to destroy, for when the next guide is open.
+function QuestItems.Learn()
+    local ref = ns.Sources.GetActive()
+    local source = ref and ns.Sources.Get(ref.sourceId)
+    for _, id in ipairs(source and source.GetDiscards and source.GetDiscards() or {}) do
+        GuideFusionRoutes = GuideFusionRoutes or {}
+        GuideFusionRoutes.discards = GuideFusionRoutes.discards or {}
+        GuideFusionRoutes.discards[id] = true
+    end
+end
+
+---@param id number
+---@return boolean
+local function isDiscarded(id)
+    return GuideFusionRoutes ~= nil and GuideFusionRoutes.discards ~= nil and GuideFusionRoutes.discards[id] == true
+end
+
 --- Whether an item is still good for something.
 ---@param item GFBagItem
 ---@param state GFQuestState
@@ -268,7 +286,7 @@ function QuestItems.Judge(item, state)
     ---@type table<number, boolean>
     local seen = {}
     for _, list in ipairs({ questsOf and questsOf[item.id] or {}, QuestData.Get("Item", item.id, "relatedQuests") or {},
-        { item.startsQuest }, { DONE_AFTER[item.id] } }) do
+        { item.startsQuest }, DONE_AFTER[item.id] or {} }) do
         for _, id in ipairs(list) do
             if not seen[id] and (QuestData.Exists(id) or id == item.startsQuest) then
                 seen[id] = true
@@ -278,16 +296,22 @@ function QuestItems.Judge(item, state)
     end
     if #found.log > 0 then
         return report("needed", "ITEM_LOG", found.log)
-    elseif DONE_AFTER[item.id] and state.IsDone(DONE_AFTER[item.id]) then
-        local result = report("useless", "ITEM_DONE", { DONE_AFTER[item.id] })
-        result.note = NOTES[item.id]
-        return result
-    elseif item.startsQuest and tContains(found.open, item.startsQuest) then
+    end
+    for _, id in ipairs(DONE_AFTER[item.id] or {}) do
+        if state.IsDone(id) then
+            local result = report("useless", "ITEM_DONE", { id })
+            result.note = NOTES[item.id]
+            return result
+        end
+    end
+    if item.startsQuest and tContains(found.open, item.startsQuest) then
         return report("needed", "ITEM_STARTS", { item.startsQuest })
     elseif #found["repeat"] > 0 then
         return report("unlisted", "ITEM_REPEAT", found["repeat"])
     elseif #found.open > 0 then
         return report("needed", "ITEM_OPEN", found.open)
+    elseif isDiscarded(item.id) and #found.done > 0 then
+        return report("useless", "ITEM_GUIDE", found.done)
     end
     local rewards = QuestData.Get("Item", item.id, "questRewards")
     local isReward = rewards ~= nil and #rewards > 0
@@ -313,6 +337,7 @@ end
 ---@return GFItemReport[]
 function QuestItems.Report()
     local state = QuestItems.State()
+    QuestItems.Learn()
     ---@type GFItemReport[]
     local reports = {}
     for _, item in ipairs(QuestItems.InBags()) do

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.37.8
+
+If you already have 0.37.7, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Changed
+
+- Guides from Polestar now look the same as those from RestedXP: step window, tab, arrow and route are blue. Bronze is left
+  to routes from DungeonJournal.
+- Ticks and progress in the guide list are there at once after a reload. They are stored for each character: how many
+  quests a guide has and how many are done, not which ones. The first time, a moving line and a percentage below the title
+  show that your progress is being checked.
+
+### Fixed
+
+- A guide you had gone through to its last step got no tick if you had left out quests on the way. It now counts as
+  completed in the list and is no longer recommended. This goes for guides from RestedXP and Polestar.
+- A guide from RestedXP that you had left at its last step was over as soon as you started it again. It now begins at its
+  first step. Guides that are open in a tab still go on where you left them.
+- At the end of a guide from RestedXP the last step came back after it was ticked off, and the next guide did not open. This
+  happened while a task alongside was still open. GuideFusion now opens the next guide. If you do not have it, a message
+  names it and leads to the recommended guides.
+- Quest items that a guide from RestedXP tells you to destroy were listed as "Unclear". They are now "No longer needed",
+  unless a quest in your log or one you have not done yet asks for them.
+
 ## 0.37.7
 
 If you already have 0.37.6, `/reload` is enough after the update. Coming from an older version, restart the game.

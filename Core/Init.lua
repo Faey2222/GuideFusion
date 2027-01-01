@@ -95,6 +95,7 @@ loader:SetScript("OnEvent", function(self, event, name)
             ns.Trip.Refresh()
         end)
         source.OnStepChanged(function()
+            ns.QuestItems.Learn()
             ns.Trip.Refresh()
             -- One step often activates several others with it.
             if not isFollowPending then

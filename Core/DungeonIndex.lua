@@ -98,7 +98,7 @@ function Index.Scan(refs, onProgress)
             local source = ns.Sources.Get(ref.sourceId)
             local chapter = source and source.ReadChapter(ref)
             if chapter then
-                ns.Progress.Remember(ref, chapter.questIds)
+                ns.Progress.Remember(ref, chapter.questIds, chapter.steps)
                 local low, high
                 if not Index.NamesLevels(ref.name) then
                     low, high = measure(chapter.questIds or {})

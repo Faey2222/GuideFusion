@@ -143,7 +143,7 @@ function Tabs.Select(index)
     end
     local before = tabs.active
     tabs.active, tabs.list[index] = index, entryOf(ref)
-    local ok, err = Sources.Activate(ref)
+    local ok, err = Sources.Activate(ref, true)
     if not ok then
         tabs.active = before
     end
