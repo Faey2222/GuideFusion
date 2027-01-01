@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.37.5
+
+If you already have 0.37.4, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Fixed
+
+- Guides of RestedXP in other languages have names that are only half translated, such as "Jabbering Ghul". The target
+  button had the right name, the step window and the arrow did not. All of them now use the name the game uses, if the step
+  tells who or what is meant. So do items in brackets. Needs QuestieDB.
+
 ## 0.37.4
 
 If you already have 0.37.3, `/reload` is enough after the update. Coming from an older version, restart the game.

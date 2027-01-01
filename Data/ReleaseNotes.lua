@@ -41,6 +41,15 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.5",
+        fixed = {
+            news("Names of enemies and items",
+                "Some guides contain names that are only half translated. The step window and the arrow now show the same name as the game and the target button.",
+                "Namen von Gegnern und Gegenständen",
+                "Manche Guides enthalten nur halb übersetzte Namen, zum Beispiel „Jabbering Ghul“. Schritt-Fenster und Pfeil zeigen jetzt denselben Namen wie das Spiel und der Ziel-Button."),
+        },
+    },
+    {
         version = "0.37.4",
         fixed = {
             news("Arrow after the hearthstone",

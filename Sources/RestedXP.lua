@@ -270,6 +270,36 @@ local function readOrder(text, rxp)
     return foes, loot
 end
 
+--- Whom and what a step is about, as far as it says so itself.
+---@param step table
+---@return GFNamedThing[]
+local function thingsOf(step)
+    ---@type GFNamedThing[]
+    local things = {}
+    for _, element in ipairs(step.elements or {}) do
+        for _, unit in ipairs(type(element.unitlist) == "table" and element.unitlist or {}) do
+            local id = tonumber(unit) or tonumber(tostring(unit):match("::(%d+)$"))
+            things[#things + 1] = { kind = "Npc", id = id, name = (tostring(unit):gsub("::%d+$", "")) }
+        end
+        if element.tag == "collect" and type(element.id) == "number" then
+            things[#things + 1] = { kind = "Item", id = element.id }
+        elseif element.tag == "complete" and type(element.questId) == "number" then
+            for _, id in pairs(ns.QuestData.Get("Quest", element.questId, "requiredSourceItems") or {}) do
+                things[#things + 1] = { kind = "Item", id = id }
+            end
+            for _, objective in ipairs(ns.QuestData.Objectives(element.questId)) do
+                if objective.item then
+                    things[#things + 1] = { kind = "Item", id = objective.item }
+                end
+                for _, source in ipairs(objective.sources or {}) do
+                    things[#things + 1] = { kind = source[1], id = source[2] }
+                end
+            end
+        end
+    end
+    return things
+end
+
 ---@param step table
 ---@param rxp table
 ---@return string|nil
@@ -280,7 +310,11 @@ local function stepText(step, rxp)
             lines[#lines + 1] = resolveColors(element.text, rxp)
         end
     end
-    return #lines > 0 and table.concat(lines, "\n") or nil
+    local text = #lines > 0 and table.concat(lines, "\n") or nil
+    if text then
+        ns.Names.Note(text, step, thingsOf)
+    end
+    return text
 end
 
 ---@param element table
@@ -608,7 +642,11 @@ local function gameText(rxp, element)
         local ok, named = pcall(rxp.ReplaceNpcIds, text, element)
         text = ok and type(named) == "string" and named or text
     end
-    text = ns.Names.Translate(strtrim(resolveColors(text, rxp)))
+    text = strtrim(resolveColors(text, rxp))
+    if element.step then
+        ns.Names.Note(text, element.step, thingsOf)
+    end
+    text = ns.Names.Translate(text)
     local icon
     local lead, rest = text:match("^|T([^|:]+)[^|]*|t%s*(.+)$")
     if lead and lead:lower():find("^interface/") then

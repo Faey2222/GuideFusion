@@ -177,6 +177,28 @@ do
     print(("  names found in %.2f s: %s, %s | %s"):format(took / 1000, tostring(one), tostring(boar), N.Translate(text)))
     assert(one and boar and N.Translate(text):find(boar, 1, true) and N.Translate(text):find("|cFF00FF00Nobody Knows This|r", 1, true))
     local goal = GF.Arrow.GoalText({ kind = "complete", text = text }) assert(goal:find(boar, 1, true) and not goal:find("Mountain Boar", 1, true), "English at the arrow")
+    -- translated by a machine: what is left in English tells whom of the step it means (Jabbering Ghoul, seen in the game)
+    local source = GF.Sources.Get("restedxp") local at, step, guide = 1, { index = 1, elements = {} }, RXPNS.currentGuide RXPNS.currentGuide = { name = "x", steps = { step } }
+    local kept, ghoul, charm = step.elements, N.Local("Jabbering Ghoul"), DB.Item.Get(12722, "name")
+    assert(ghoul and charm and charm ~= "Good Luck Other-Half-Charm")
+    local function line(words, ...)
+        step.elements = { { tag = "text", text = words, textOnly = true, step = step }, ... }
+        for i = 2, #step.elements do step.elements[i].step = step end
+        return source.GetStepLines(at)[1].text
+    end
+    local unit = { tag = "unitscan", textOnly = true, unitlist = { "Jabbering Ghoul" } }
+    local said = line("Kill the |cRXP_ENEMY_Jabbering Ghul|r for |T133444:0|t[Gut Luck Anderes-Half-Bezauberung]", unit, { tag = "collect", id = 12722, text = "x" })
+    print("  half translated: " .. said)
+    assert(said:find(ghoul, 1, true) and said:find("[" .. charm .. "]", 1, true) and not said:find("Jabbering") and not said:find("Luck"), said)
+    local arrow = GF.Arrow.GoalText({ kind = "complete", text = "|cFFFF5722Jabbering Ghul|r" }) assert(arrow:find(ghoul, 1, true), "the arrow says something else")
+    said = line("Kill |cRXP_ENEMY_Gut Luck Half|r", { tag = "complete", questId = 5051, text = "x 0/1" }) assert(said:find(charm, 1, true), said)
+    assert(line("Kill |cRXP_ENEMY_Jabbering Nobody|r"):find("Jabbering Nobody"), "nobody of the step is meant")
+    assert(line("Kill |cRXP_ENEMY_Irgendein Ghul|r", unit):find("Irgendein Ghul"), "a name of its own")
+    local two = { tag = "mob", textOnly = true, unitlist = { "Mountain Boar", "Mountain Cougar" } }
+    assert(line("Kill |cRXP_ENEMY_Mountain Biest|r", two):find("Mountain Biest"), "could be either")
+    assert(line("Kill |cRXP_ENEMY_Mountain Eber|r", { tag = "mob", textOnly = true, unitlist = { "3::3", "Mountain Boar" } }):find(boar, 1, true))
+    assert(line("Get |T1:0|t[Ice Cold Milk]"):find("[" .. N.Local("Ice Cold Milk") .. "]", 1, true), "items in brackets")
+    step.elements, RXPNS.currentGuide = kept, guide
     GetLocale = real DB.l10n.SetLocale("enUS")
     for _, o in ipairs(GF.QuestData.Objectives(4101)) do assert(#GF.QuestData.Spots(o) == 31 and #GF.QuestData.ItemSpots(o.item) == 31, "where the Warpwoods are") end
 end
