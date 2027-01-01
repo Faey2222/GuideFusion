@@ -520,7 +520,16 @@ local function sync()
     local following = nodeAtAim(journey and Journey.NodeForStep(journey, 1, ns.Wait.Step() or step))
     local node = journey and following and journey.nodes[following]
     if aim and aim.isOnRoute and node and node.step == aim.step and (Journey.Distance(aim, node) or math.huge) < 1 then
-        aim = nil -- the node knows more about itself
+        -- The node knows more about itself, but not whether the hearthstone or flight before it is over.
+        local mode = aim.mode
+        aim = nil
+        if node.mode ~= "walk" and node.mode ~= mode then
+            aim = {}
+            for key, value in pairs(node) do
+                aim[key] = value
+            end
+            aim.mode = mode
+        end
     end
     local ahead = Settings.Get("legsAhead")
     if readDetour() or hasNewAim or following ~= goal or not journey or ahead ~= knownAhead then

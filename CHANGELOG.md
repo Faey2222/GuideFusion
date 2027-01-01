@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.37.4
+
+If you already have 0.37.3, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Fixed
+
+- After a step with the hearthstone the arrow went on saying "Hearthstone" in the following step, even if the character
+  had already arrived. It now leads to the place of the step once the hearthstone was used, its step is over, or the place
+  is close. The same goes for flights.
+
 ## 0.37.3
 
 If you already have 0.37.2, `/reload` is enough after the update. Coming from an older version, restart the game.

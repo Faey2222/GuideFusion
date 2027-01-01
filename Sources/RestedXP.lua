@@ -852,6 +852,8 @@ end
 
 -- Closer than this the character is at a place, even if the guide asks for less.
 local REACH_YARDS = 12
+-- Nobody needs the hearthstone for a place this close.
+local NO_HEARTH_YARDS = 600
 -- Who stands at the flight master the step flies to has arrived.
 local REACH_FLIGHT_YARDS = 60
 
@@ -1262,6 +1264,34 @@ function RestedXP.PassPlace()
     return false
 end
 
+--- How to get to a place of the step: by what was asked for right before it, as long as that is still to be done.
+---@param rxp table
+---@param step table
+---@param index number
+---@param place table
+---@return GFTravelMode
+local function wayTo(rxp, step, index, place)
+    ---@type GFTravelMode
+    local mode = "walk"
+    for i = 1, index do
+        local each = rxp.currentGuide.steps[i]
+        if each == step or each.active and not each.completed then
+            for _, element in ipairs(each.elements or {}) do
+                if element == place then
+                    local player = mode == "hearth" and ns.Trip.PlayerPoint()
+                    local yards = player and ns.Journey.Distance(player, place)
+                    return yards and yards <= NO_HEARTH_YARDS and "walk" or mode
+                elseif isRoutePoint(element) then
+                    mode = "walk"
+                elseif TRAVEL_TAGS[element.tag] and not (element.completed or element.skip) then
+                    mode = TRAVEL_TAGS[element.tag]
+                end
+            end
+        end
+    end
+    return "walk"
+end
+
 --- Where to go for the current step. Without any place in the guide QuestieDB may know one, the next step is not meant.
 ---@return GFNode|nil
 function RestedXP.GetAim()
@@ -1283,7 +1313,7 @@ function RestedXP.GetAim()
         local map, x, y = ns.Geo.ToZone(live.zone, live.x / 100, live.y / 100)
         return {
             map = map, x = x, y = y, wx = live.wx, wy = live.wy, instance = live.instance,
-            mode = "walk", kind = live == huntPlace and "complete" or "path", step = index, chapter = 1, isOnRoute = true, text = stepText(step, rxp),
+            mode = wayTo(rxp, step, index, live), kind = live == huntPlace and "complete" or "path", step = index, chapter = 1, isOnRoute = true, text = stepText(step, rxp),
             reach = math.max(REACH_YARDS, math.abs(tonumber(live.radius) or 0)),
         }
     end

@@ -907,6 +907,28 @@ do
     step.elements, RXPCData.flightPaths, RXPNS.ActiveStepElementPostClick, RXPNS.activeWaypoints = kept, oldPaths, tick, active
     T.Refresh() RunTimers()
 end
+-- the hearthstone of the step before is over: on foot to the place of this one
+do
+    local _, at = source.GetActive() local steps = RXPNS.currentGuide.steps local step, before = steps[at], steps[at - 1]
+    local way, kept, active, old, own = S.Get("wayStyle"), before.elements, before.active, RXPNS.activeWaypoints, step.elements
+    local other = way == "roads" and "fast" or "roads"
+    local function reload() S.Set("wayStyle", S.Get("wayStyle") == way and other or way) T.Refresh() RunTimers() RunTimers() end
+    local hs = { tag = "hs", text = "Hearth", step = before } before.elements, before.active = { hs }, true
+    local org for _, p in ipairs(source.GetFlights()) do org = p.flight == 23 and p or org end
+    local place = { tag = "goto", x = 45, y = 63, zone = 1454, arrow = true, wx = org.wx, wy = org.wy, instance = org.instance, step = step }
+    step.elements, RXPNS.activeWaypoints = { place, { tag = "accept", questId = 1, text = "Accept it", step = step } }, { place }
+    look(org.wx + 3000, org.wy, 1) reload()
+    assert(T.Goal().mode == "hearth" and T.Goal().step == at, "the hearthstone is still to be used")
+    A.Update(true) assert(A.frame.showsSign and A.frame.way.text == GF.L.MODE_hearth)
+    look(org.wx + 90, org.wy, 1) RunTimers() assert(T.Goal().mode == "walk", "close by, but still the hearthstone")
+    A.Update(true) assert(not A.frame.showsSign and A.frame.way.text ~= GF.L.MODE_hearth)
+    look(org.wx + 3000, org.wy, 1) RunTimers() assert(T.Goal().mode == "hearth")
+    hs.completed = true look(org.wx + 2990, org.wy, 1) RunTimers() assert(T.Goal().mode == "walk", "used, but still the hearthstone")
+    hs.completed = nil look(org.wx + 3000, org.wy, 1) RunTimers() assert(T.Goal().mode == "hearth")
+    before.active = nil look(org.wx + 2990, org.wy, 1) RunTimers() assert(T.Goal().mode == "walk" and T.Goal().kind == "accept", "its step is over")
+    before.elements, before.active, step.elements, RXPNS.activeWaypoints = kept, active, own, old
+    S.Set("wayStyle", other) reload() assert(S.Get("wayStyle") == way)
+end
 -- a flight the guide knows nothing of: the line follows its real course
 local FL = GF.Flights
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }

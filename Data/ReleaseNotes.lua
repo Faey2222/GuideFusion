@@ -41,6 +41,15 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.4",
+        fixed = {
+            news("Arrow after the hearthstone",
+                "The arrow kept saying \"Hearthstone\" although you had already arrived. Now it leads you on to the place of the current step.",
+                "Pfeil nach dem Ruhestein",
+                "Der Pfeil zeigte weiter „Ruhestein“ an, obwohl du schon angekommen warst. Jetzt führt er dich weiter zum Ort des aktuellen Schritts."),
+        },
+    },
+    {
         version = "0.37.3",
         fixed = {
             news("Arrow in flight steps",
