@@ -31,6 +31,11 @@ local DETOUR = 1.25
 local FLIGHT_SECONDS = 20 -- to talk to the flight master and get going
 local MAX_SEARCHES = 12
 local STRAIGHT_YARDS = 15
+-- No way on foot is known for the last part, for example up a mountain. It is drawn straight then, because the journey up
+-- to there is right all the same. Any other way that is not much longer is better.
+local UNKNOWN_FACTOR, UNKNOWN_SECONDS = 3, 300
+-- After so many vain searches from different sides the goal cannot be walked to. Every further one would take just as long.
+local MAX_VAIN = 2
 -- A guide that says "fly to X" is right, unless the flight point is certainly missing.
 local GOAL_FLIGHT_YARDS = 200
 local START, GOAL = 1, 2
@@ -200,7 +205,7 @@ function Travel.Find(player, goal, onDone)
     local hubs, links = collect(player, goal)
     ---@type table<number, table<number, number>>, table<number, table<number, GFPathPoint[]>>
     local known, paths = {}, {}
-    local searches, isCancelled = 0, false
+    local searches, vain, isCancelled = 0, 0, false
     ---@type fun()|nil
     local cancelSearch
 
@@ -210,6 +215,11 @@ function Travel.Find(player, goal, onDone)
     local function learn(link, seconds, points)
         known[link.from], paths[link.from] = known[link.from] or {}, paths[link.from] or {}
         known[link.from][link.to], paths[link.from][link.to] = seconds, points
+    end
+
+    ---@param link GFLink
+    local function learnUnknown(link)
+        learn(link, link.seconds * UNKNOWN_FACTOR + UNKNOWN_SECONDS, { hubs[link.from], hubs[link.to] })
     end
 
     local function advance()
@@ -236,6 +246,8 @@ function Travel.Find(player, goal, onDone)
                 learn(open, open.seconds, { from, to })
             elseif not Router.HasMap(from.instance) then
                 learn(open, math.huge, nil)
+            elseif open.from ~= START and (searches >= MAX_SEARCHES or open.to == GOAL and vain >= MAX_VAIN) then
+                learnUnknown(open)
             elseif searches >= MAX_SEARCHES then
                 onDone(nil)
                 return
@@ -247,6 +259,12 @@ function Travel.Find(player, goal, onDone)
                     end
                     local path = points and Journey.MakePath(from --[[@as GFNode]], to --[[@as GFNode]], points)
                     local seconds = path and math.max(yards, path.yards) / RUN_SPEED or math.huge
+                    if not path and open.to == GOAL and open.from ~= START then
+                        vain = vain + 1
+                        learnUnknown(open)
+                        advance()
+                        return
+                    end
                     -- Ways from the character are never asked for twice.
                     if open.from ~= START then
                         walks[key] = { seconds = seconds, points = path and path.points }

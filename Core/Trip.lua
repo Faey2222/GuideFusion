@@ -33,6 +33,8 @@ local SYNC_SECONDS = 0.3
 -- Farther from the path than this means the player goes another way.
 local STRAY_YARDS = 25
 local RETRY_SECONDS = 3
+-- Not every change of the goal is announced, so the source is asked for it this often.
+local ASK_SECONDS = 1
 -- Closer goals are always reached on foot. For others a flight or ship may be faster.
 local NEAR_YARDS = 1000
 -- Faster than any mount: the character stands on a ship.
@@ -44,6 +46,8 @@ local SAME_PLACE_YARDS, MAX_AHEAD = 40, 60
 local OFF_COURSE_YARDS = 200
 -- The arrow aims at the way this far ahead, so it does not twitch at every bend.
 local AIM_YARDS = 25
+-- So far nobody gets between two looks: it was the hearthstone, a portal or the like.
+local JUMP_YARDS = 200
 
 ---@type GFJourney|nil
 local journey
@@ -60,9 +64,11 @@ local rideIndex = 2
 local followed
 ---@type fun()|nil
 local cancelApproach, cancelLeg
-local lastSearch, token = 0, 0
+local lastSearch, lastAsked, token = 0, 0, 0
 ---@type GFPathPoint|nil, GFPathPoint|nil
 local searchedFrom, lastPlayer
+---@type GFPathPoint|nil  the same, but kept while the position is unknown
+local lastPlace
 
 ---@type GFNode|nil  on foot to where the guide wants to fly
 local detour
@@ -192,6 +198,13 @@ function Trip.Purpose()
         end
     end
     return ownPurpose(journey.nodes[goal])
+end
+
+--- Whether the way leads to the place of a later step, because the current one has none.
+---@return boolean
+function Trip.IsAhead()
+    local node = not isLedAside() and not aim and journey and goal and journey.nodes[goal]
+    return node and shownStep ~= nil and node.step > shownStep or false
 end
 
 local function stopSearches()
@@ -373,7 +386,13 @@ local function findApproach(player)
             if path or current ~= token then
                 finish(path and { { mode = "walk", points = path.points } } or nil)
             else
-                cancelApproach = ns.Travel.Find(player, target, finish)
+                -- It may answer at once. What is over must not look like a search that still runs.
+                local isAnswered = false
+                local cancel = ns.Travel.Find(player, target, function(segments)
+                    isAnswered = true
+                    finish(segments)
+                end)
+                cancelApproach = not isAnswered and cancel or nil
             end
         end)
         return
@@ -609,6 +628,8 @@ function Trip.Explain()
         lines[#lines + 1] = ("character: %.1f %.1f, %.0f yards to the goal"):format((x or 0) * 100, (y or 0) * 100,
             Journey.Distance(player, node) or -1)
     end
+    lines[#lines + 1] = ("way: %s parts, %s, looked for %.0f seconds ago%s"):format(route and #route or "no",
+        cancelApproach and "still searching" or "not searching", GetTime() - lastSearch, InCombatLockdown() and ", in combat" or "")
     for i, each in ipairs(journey and step and journey.nodes or {}) do
         if each.step >= step and each.step <= step + 1 and #lines < 12 then
             lines[#lines + 1] = ("%s%s"):format(i == goal and "> " or "", describe(each))
@@ -618,6 +639,32 @@ function Trip.Explain()
         lines[#lines + 1] = line
     end
     return lines
+end
+
+-- Whoever leaves a step and comes right back may do so because the arrow was wrong. What it knew before and afterwards is
+-- kept for the search for errors, on this computer only.
+local RETURN_SECONDS, SETTLED_SECONDS, MAX_REPORTS = 20, 4, 5
+---@type { step: number, at: number, lines: string[] }|nil
+local left
+
+--- The player is about to go to another step by hand.
+function Trip.NoteLeaving()
+    local _, step = Sources.GetActive()
+    local before, now = left, GetTime()
+    left = step and { step = step, at = now, lines = Trip.Explain() } or nil
+    if not (before and step) or before.step == step or now - before.at > RETURN_SECONDS then
+        return
+    end
+    C_Timer.After(SETTLED_SECONDS, function()
+        local _, current = Sources.GetActive()
+        if current ~= before.step or not GuideFusionRoutes then
+            return
+        end
+        local reports = GuideFusionRoutes.arrowReports or {}
+        GuideFusionRoutes.arrowReports = reports
+        table.insert(reports, 1, { at = date("%Y-%m-%d %H:%M"), before = before.lines, after = Trip.Explain() })
+        reports[MAX_REPORTS + 1] = nil
+    end)
 end
 
 --- Something changed in the guide addon. Several changes at once cause one update.
@@ -683,8 +730,22 @@ local function followFlight(flight, goalNode, player)
     end)
 end
 
+--- The place of a step may become known only after it has begun, when the game or QuestieDB has answered, and it may
+--- change once a part of the step is done. The guide addon does not always say so.
+local function askAgain()
+    local now = GetTime()
+    if not loadedKey or not (leading and leading.GetAim and leading.IsSameAim) or now - lastAsked < ASK_SECONDS then
+        return
+    end
+    lastAsked = now
+    if not leading.IsSameAim(reported, leading.GetAim()) then
+        Trip.Refresh()
+    end
+end
+
 --- Keeps the way up to date while the player moves.
 function Trip.Look()
+    askAgain()
     local player = playerPoint()
     local corpse = ns.Corpse.Read(player)
     if corpse ~= Trip.corpse then
@@ -712,6 +773,13 @@ function Trip.Look()
     if yards and yards < ARRIVED_YARDS then
         Settings.PlaySound("arrived")
         Trip.SetTarget(nil)
+        return
+    end
+    local jumped = lastPlace and (Journey.Distance(lastPlace, player) or math.huge) > JUMP_YARDS
+    lastPlace = player
+    if jumped and not ride and not ns.Plain(UnitOnTaxi("player")) then
+        lastPlayer, lastLook = player, GetTime()
+        restart(true) -- the old way means nothing here
         return
     end
     if not ride and lastPlayer and Journey.Distance(lastPlayer, player) == 0 then

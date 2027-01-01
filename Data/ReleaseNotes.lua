@@ -41,6 +41,23 @@ end
 ---@type GFRelease[]
 ns.ReleaseNotes = {
     {
+        version = "0.37.9",
+        fixed = {
+            news("The arrow updates by itself",
+                "Sometimes the arrow only pointed to the right place after you went one step on and back again. It now notices by itself when the goal of a step changes.",
+                "Der Pfeil aktualisiert sich selbst",
+                "Manchmal zeigte der Pfeil erst richtig, wenn du einen Schritt vor und wieder zurück gegangen bist. Jetzt merkt er selbst, wenn sich das Ziel eines Schritts ändert."),
+            news("No more wrong \"You are there\"",
+                "After the hearthstone or a portal the arrow now looks for a new way at once. If a step has no place, the arrow says so.",
+                "Kein falsches „Du bist da“ mehr",
+                "Nach dem Ruhestein oder einem Portal sucht der Pfeil jetzt sofort einen neuen Weg. Ist für einen Schritt kein Ort angegeben, sagt er das."),
+            news("Routes to Mount Hyjal",
+                "With RestedXP, routes did not use new flight points such as those on Mount Hyjal. The arrow now leads you there, even from another continent.",
+                "Wege zum Hyjal",
+                "Zusammen mit RestedXP fehlten bei der Wegsuche neue Flugpunkte wie die am Hyjal. Der Pfeil führt dich jetzt dorthin, auch von einem anderen Kontinent aus."),
+        },
+    },
+    {
         version = "0.37.8",
         changed = {
             news("Same look for RestedXP and Polestar",

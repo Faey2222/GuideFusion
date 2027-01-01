@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.37.9
+
+If you already have 0.37.8, `/reload` is enough after the update. Coming from an older version, restart the game.
+
+### Fixed
+
+- The arrow could stay at an old goal until you went one step on and back again. This happened when the place of a step became
+  known only after it had begun, or changed once a part of it was done. The arrow now notices this by itself within about a
+  second.
+- After the hearthstone or a portal the arrow could keep saying "You are there" although you were somewhere else. It now looks
+  for a new way at once.
+- Some steps have no place, so the arrow leads to the place of the next one. Once you were there it said "You are there" with
+  the task of the current step. It now says that no place is given for this step.
+- With RestedXP, routes did not use the new flight points of Forever, such as those on Mount Hyjal. The arrow then said "In
+  another part of the world" instead of leading there.
+- A journey was given up as a whole if its last part could not be walked on the map. It now leads to the closest flight point
+  or harbour, and the last part is drawn as a straight line.
+- While a way to a far place is still being looked for, the arrow now says so.
+- After some searches without a way on foot, no new way was looked for when you walked on. It is now.
+
 ## 0.37.8
 
 If you already have 0.37.7, `/reload` is enough after the update. Coming from an older version, restart the game.

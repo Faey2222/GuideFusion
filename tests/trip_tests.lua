@@ -1457,6 +1457,66 @@ do -- a step whose places are all of second rank, or that names none, does not s
     STEP = oldStep T.Refresh() RunTimers()
 end
 
+-- the place of a step becomes known later, or changes without a word from the guide addon: the arrow finds out by itself
+do
+    local T, here, ref, step = GF.Trip, PLAYER_AT, GF.Sources.GetActive() local source = GF.Sources.Get(ref.sourceId)
+    local get, find, travel, said = source.GetAim, GF.Router.Find, GF.Travel.Find, nil T.SetTarget(nil)
+    PLAYER_AT = { 0, 0, 1 } source.GetAim = function() return said end
+    local function at(wx, reach) return { map = 1411, x = wx / 1000, y = 0.5, wx = wx, wy = 0, instance = 1, mode = "walk", kind = "complete", step = step, chapter = 1, title = "Goal " .. wx, reach = reach } end
+    local function pass() for _ = 1, 3 do clock = clock + 1.1 T.Look() RunTimers() end end
+    T.Refresh() RunTimers() local before = T.OwnGoal() assert(not before or before.wx ~= 300)
+    said = at(300) pass() assert(T.OwnGoal().wx == 300, "the arrow does not learn that the place is known now")
+    said = at(400) pass() assert(T.OwnGoal().wx == 400, "the arrow stays at the place of a task that is done")
+    local revision = T.revision T.Refresh() RunTimers() assert(T.revision == revision, "starts anew although nothing changed")
+    -- no way on foot, and the planner has its answer at once: a new place is searched from all the same
+    local searches = 0
+    GF.Router.Find = function(_, _, done) searches = searches + 1 C_Timer.After(0, function() done(nil) end) return function() end end
+    GF.Travel.Find = function(_, _, done) done(nil) return function() end end
+    said = at(500) pass() local first = searches assert(first > 0)
+    PLAYER_AT = { 0, 100, 1 } clock = clock + 10 pass() assert(searches > first and not T.IsSearching(), "never looks for a way again")
+    -- the hearthstone: at the goal a moment ago, now in another part of the world and standing still there
+    local A = GF.Arrow local function text() A.Update(true) return A.frame.way:GetText() end
+    GF.Router.Find = function(from, to, done) C_Timer.After(0, function() done({ from, to }, 1, 400) end) return function() end end
+    PLAYER_AT = { 480, 100, 1 } said = at(500) pass() clock = clock + 10 PLAYER_AT = { 498, 2, 1 } pass() assert(text() == GF.L.ARRIVED, text())
+    GF.Travel.Find = function() return function() end end -- still thinking
+    PLAYER_AT = { 498, 2, 0 } clock = clock + 0.2 T.Look() assert(text() == GF.L.SEARCHING_WAY, "says to be there on another continent: " .. text())
+    PLAYER_AT = { 498, 2, 1 } clock = clock + 0.2 T.Look() RunTimers() assert(text() == GF.L.ARRIVED, text())
+    local asked = 0 GF.Router.Find = function(_, _, done) asked = asked + 1 return function() end end
+    PLAYER_AT = { 900, 2, 1 } clock = clock + 0.2 T.Look() local once = asked PLAYER_AT = { 1200, 2, 1 } clock = clock + 0.2 T.Look()
+    for _, leg in ipairs(T.legs) do assert(not leg.isFromPlayer) end assert(once > 0 and asked > once, "keeps the way of the place left behind") GF.Router.Find = find
+    -- a step without a place: at the place of the next one it does not claim to be right
+    said = nil T.Refresh() RunTimers() local node = T.OwnGoal() local state, kept = node.step, node.mode node.step, node.mode = step + 1, "walk"
+    PLAYER_AT = { node.wx, node.wy, node.instance } clock = clock + 5 T.Look() RunTimers()
+    assert(text() == GF.L.NO_PLACE, "there, but for another step: " .. text()) node.step = step assert(text() == GF.L.ARRIVED) node.step, node.mode = state, kept
+    -- going away from a step and right back leaves a report, going on does not
+    local active = GF.Sources.GetActive GuideFusionRoutes.arrowReports = nil
+    local function go(to, seconds) T.NoteLeaving() clock = clock + seconds GF.Sources.GetActive = function() return ref, to end RunTimers() end
+    go(step + 1, 3) assert(not GuideFusionRoutes.arrowReports) go(step, 3) local reports = GuideFusionRoutes.arrowReports
+    assert(#reports == 1 and table.concat(reports[1].before, "|"):find("way: ", 1, true) and #reports[1].after > 2, "no report")
+    clock = clock + 60 go(step + 1, 60) go(step, 60) assert(#reports == 1, "reports a step that took a while")
+    for _ = 1, 8 do go(step + 1, 1) go(step, 1) end assert(#reports == 5) GuideFusionRoutes.arrowReports, GF.Sources.GetActive = nil, active
+    source.GetAim, GF.Router.Find, GF.Travel.Find, PLAYER_AT = get, find, travel, here T.Refresh() RunTimers()
+end
+
+-- to Mount Hyjal: RestedXP does not know its flight points, and the last part may have no way on foot
+do
+    local source, flights, find, has = GF.Sources.Get("restedxp"), GuideFusionRoutes.flights, GF.Router.Find, GF.Router.HasMap
+    GuideFusionRoutes.flights = { points = { [3242] = true, [52] = true }, maps = {} }
+    local points, count = {}, {} for _, point in ipairs(source.GetFlights()) do points[point.flight] = point count[point.flight] = (count[point.flight] or 0) + 1 end
+    for id, n in pairs(count) do assert(n == 1, "twice: " .. id) end
+    local hyjal, everlook = points[3242], points[52]
+    assert(hyjal and hyjal.isKnown and hyjal.instance == 1, "no flight to Hyjal")
+    if everlook and everlook.isKnown then
+        local vain, goal, got = 0, { wx = hyjal.wx - 150, wy = hyjal.wy, instance = 1, mode = "walk", kind = "turnin", step = 1, chapter = 1 }, nil
+        GF.Router.HasMap = function() return true end
+        GF.Router.Find = function(from, to, done) if to == goal then vain = vain + 1 end done(to ~= goal and { from, to } or nil, 1, GF.Journey.Distance(from, to)) return function() end end
+        GF.Travel.Find({ wx = everlook.wx + 40, wy = everlook.wy, instance = 1 }, goal, function(segments) got = segments end)
+        local last = got and got[#got] assert(last and last.mode == "walk" and last.points[1].flight == 3242 and last.points[#last.points] == goal, "gives up the whole journey")
+        local flies for _, segment in ipairs(got) do flies = flies or segment.mode == "fly" end assert(flies and vain <= 3, vain)
+    end
+    GF.Router.Find, GF.Router.HasMap, GuideFusionRoutes.flights = find, has, flights
+end
+
 print("size, compact view, settings, way ahead, follow, arrow, step window, buttons, far places: ok")
 
 SlashCmdList.GUIDEFUSION(" Install ") assert(GF.Setup.frame:IsShown() and GF.Setup.page == 1) RunTimers()

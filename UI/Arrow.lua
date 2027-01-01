@@ -285,9 +285,11 @@ function Arrow.Update(withText, elapsed)
     if withText then
         frame.goal:SetText(Arrow.GoalText(goal ~= Trip.Goal() and goal or Trip.Purpose() or goal))
         if isElsewhere then
-            frame.way:SetText(RIDES[goal.mode] and L["MODE_" .. goal.mode] or L.FAR_AWAY)
+            frame.way:SetText(RIDES[goal.mode] and L["MODE_" .. goal.mode] or Trip.IsSearching() and L.SEARCHING_WAY or L.FAR_AWAY)
         elseif hasArrived and goal == Trip.corpse then
             frame.way:SetText(goal.isReleased and L.CORPSE_REVIVE or L.CORPSE_RELEASE)
+        elseif hasArrived and goal == Trip.Goal() and Trip.IsAhead() then
+            frame.way:SetText(L.NO_PLACE)
         elseif hasArrived then
             frame.way:SetText(goal.kind == "travel" and L["MODE_" .. goal.mode] or L.ARRIVED)
         else

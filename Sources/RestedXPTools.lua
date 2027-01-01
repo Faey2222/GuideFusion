@@ -173,7 +173,7 @@ local function sideOf()
     return UnitFactionGroup("player") == "Horde" and "Horde" or "Alliance"
 end
 
---- The flight masters as the game lists them, for playing without RestedXP.
+--- The flight masters as the game lists them, for playing without RestedXP and for those it does not know.
 ---@return GFFlightPoint[]
 local function ownFlights()
     ---@type GFFlightPoint[]
@@ -181,7 +181,7 @@ local function ownFlights()
     local flag = sideOf() == "Horde" and 2 or 1
     for id, place in pairs(ns.FlightPoints) do
         if math.floor(place.sides / flag) % 2 == 1 then
-            local isKnown = ns.Flights.HasSeen(id)
+            local isKnown = ns.Flights.HasSeen(id) or RXPCData ~= nil and RXPCData.flightPaths ~= nil and RXPCData.flightPaths[id] ~= nil
             points[#points + 1] = {
                 flight = id, name = ns.Flights.NameOf(id) or place.name, isKnown = isKnown,
                 isMissing = not isKnown and ns.Flights.HasSeenMap(place.instance),
@@ -226,6 +226,17 @@ function RestedXP.GetFlights()
             end
         end
     end
+    -- It does not have the new ones of Forever, such as those on Mount Hyjal.
+    ---@type table<number, boolean>
+    local isListed = {}
+    for _, point in ipairs(points) do
+        isListed[point.flight] = true
+    end
+    for _, point in ipairs(ownFlights()) do
+        if not isListed[point.flight] then
+            points[#points + 1] = point
+        end
+    end
     return points
 end
 
@@ -240,7 +251,7 @@ local function destinations(element)
     end
     local rxp = getRXP()
     for _, point in ipairs(RestedXP.GetFlights()) do
-        local data = rxp and (rxp.isOwn and ns.FlightPoints or rxp.FPDB[sideOf()])[point.flight]
+        local data = rxp and not rxp.isOwn and rxp.FPDB[sideOf()][point.flight] or ns.FlightPoints[point.flight]
         if (data and data.name or point.name):upper():find(element.location, 1, true) then
             found[#found + 1] = point
         end

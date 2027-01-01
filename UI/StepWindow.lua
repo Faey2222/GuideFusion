@@ -58,6 +58,7 @@ local function goToStep(direction)
     local ref = Sources.GetActive()
     local source = ref and Sources.Get(ref.sourceId)
     if source then
+        ns.Trip.NoteLeaving()
         source.GoToStep(direction)
         StepWindow.Read()
     end
